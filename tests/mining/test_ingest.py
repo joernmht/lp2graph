@@ -1078,3 +1078,132 @@ def test_bound_letters_reads_every_binder_form():
         r"T \in \mathcal{T} , z_{s + 1}"
     )
     assert bound_letters(body) >= {"i", "k", "a", "b", "T", "s"}
+
+
+# ---------------------------------------------------------------------------
+# rewrite-2026.12.0: a product set as one \mathit run (lab ADR-0029)
+# ---------------------------------------------------------------------------
+
+_GLUED_HEADER = """%@ meta id=glued family=milp schema=0.1.0
+%@ name :: Glued product probe
+%@ index S ordered=0 cyclic=0 :: Stations.
+%@ index T ordered=0 cyclic=0 :: Trains.
+%@ param M shape=- kind=big_m domain=- :: Big M.
+%@ param h shape=- kind=scalar domain=- :: Headway.
+%@ param c shape=S kind=vector domain=- :: Cost.
+%@ var D shape=S domain=non_negative role=primary drole=- lo=- hi=- :: Dwell.
+%@ var Y shape=S,T domain=binary role=primary drole=- lo=- hi=- :: Order.
+%@ obj sense=min name=cost combination=sum :: Minimize.
+%@ con r kind=linear domain=- indicator=- :: Row.
+%@ letter s over=S :: index letter
+%@ letter t over=T :: index letter
+"""
+
+
+def _glued(row: str, extra_header: str = "") -> IngestionResult:
+    doc = (
+        _GLUED_HEADER
+        + extra_header
+        + "\\begin{align}\n  \\min\\quad & \\sum_{s \\in \\mathcal{S}} D_{s} \\tag{cost} \\\\\n"
+        + "  & "
+        + row
+        + " \\tag{r} \\\\\n\\end{align}\n"
+    )
+    return ingest_latex(doc, source="glued.tex")
+
+
+def test_parameter_and_variable_set_as_one_run_are_a_product():
+    # Publisher markup sets "M Y" in one <mi>: \mathit{MY}. Read as one name the
+    # row would lose its variable; the run names nothing, so it is the product.
+    r = _glued(
+        r"D_{s} + \mathit{MY}_{\mathit{st}} \geq h \forall s \in \mathcal{S}, \forall t \in \mathcal{T}"
+    )
+    assert r.ok, r.failures
+    (row,) = r.formulation.constraints
+    assert [(t.ref, t.coefficient, [b.expr for b in t.bindings]) for t in row.lhs] == [
+        ("D", 1, ["s"]),
+        ("Y", "M", ["s", "t"]),
+    ]
+    assert "glued_product" in {rw.rule for rw in r.provenance.rewrites}
+
+
+def test_a_declared_run_is_a_name_and_is_left_alone():
+    declared = "%@ param MY shape=S,T kind=matrix domain=- :: A table.\n"
+    r = _glued(
+        r"D_{s} + \mathit{MY}_{\mathit{st}} \geq h \forall s \in \mathcal{S}, \forall t \in \mathcal{T}",
+        declared,
+    )
+    assert r.ok, r.failures
+    assert "glued_product" not in {rw.rule for rw in r.provenance.rewrites}
+    (row,) = r.formulation.constraints
+    assert [t.ref for t in row.lhs] == ["D", "MY"]
+
+
+def test_a_run_that_is_the_base_of_a_declared_variant_is_left_alone():
+    variant = "%@ param MY_max shape=- kind=scalar domain=- :: A bound.\n"
+    r = _glued(r"D_{s} + \mathit{MY}_{\mathit{max}} \geq h \forall s \in \mathcal{S}", variant)
+    assert "glued_product" not in {rw.rule for rw in r.provenance.rewrites}
+
+
+def _glued_fired(row: str, extra_header: str = "") -> bool:
+    doc = (
+        _GLUED_HEADER
+        + extra_header
+        + "\\begin{align}\n  & "
+        + row
+        + " \\tag{r} \\\\\n\\end{align}\n"
+    )
+    _text, prov = normalize_latex(doc, source="glued.tex")
+    return "glued_product" in {rw.rule for rw in prov.rewrites}
+
+
+def test_a_run_is_split_only_into_a_scalar_parameter_and_a_variable():
+    # c is a shaped parameter, h and M are both parameters, D is a variable:
+    # none of these runs is the idiom, and the parser refuses them by name
+    for row in (
+        r"\mathit{cD}_{s} \geq h \forall s \in \mathcal{S}",
+        r"D_{s} + \mathit{hM} \geq h \forall s \in \mathcal{S}",
+        r"\mathit{DY}_{\mathit{st}} \geq h \forall s \in \mathcal{S}, \forall t \in \mathcal{T}",
+    ):
+        assert not _glued_fired(row), row
+        assert not _glued(row).ok, row
+
+
+def test_a_run_inside_a_script_or_a_quantifier_tail_is_not_a_product():
+    assert not _glued_fired(r"D_{\mathit{MY}} \geq h")
+    assert not _glued_fired(r"D_{s} \geq h \forall s \in \mathcal{S} : \mathit{MY} \ne h")
+    assert _glued_fired(r"D_{s} + \mathit{MY}_{\mathit{st}} \geq h \forall s \in \mathcal{S}")
+
+
+def test_a_bare_run_of_a_parameter_and_a_variable_is_a_product_too():
+    # a row written by hand has no \mathit: Mx_{t, r} is M times x_{t, r}
+    r = _glued(r"D_{s} + MY_{s, t} \geq h \forall s \in \mathcal{S}, \forall t \in \mathcal{T}")
+    assert r.ok, r.failures
+    (row,) = r.formulation.constraints
+    assert [(t.ref, t.coefficient) for t in row.lhs] == [("D", 1), ("Y", "M")]
+    # words in a tail, names in scripts and commands are not runs of the algebra
+    assert not _glued_fired(r"D_{s} \geq h \forall s \in MY")
+    assert not _glued_fired(r"\sum_{s \in MY} D_{s} \geq h")
+    assert not _glued_fired(r"D_{s} \geq h \text{MY}")
+
+
+def test_a_primed_symbol_is_never_split_into_a_product():
+    # W' is spelled Wp by the prime rule; with a variable p declared the run
+    # "Wp" would look like W times p. The product rule only sees source runs.
+    extra = (
+        "%@ param W shape=- kind=scalar domain=- :: Width.\n"
+        "%@ var p shape=S domain=integer role=primary drole=- lo=- hi=- :: Periodicity.\n"
+    )
+    assert not _glued_fired(r"D_{s} + W^{'} \geq h \forall s \in \mathcal{S}", extra)
+    assert not _glued_fired(r"D_{s} + W' \geq h \forall s \in \mathcal{S}", extra)
+    # a caller may have folded the prime already: the run Wp is still W'
+    assert not _glued_fired(r"D_{s} + Wp \geq h \forall s \in \mathcal{S}", extra)
+    assert not _glued_fired(r"D_{s} + \mathit{Wp}_{s} \geq h \forall s \in \mathcal{S}", extra)
+
+
+def test_a_greek_letter_is_never_split_into_a_product():
+    extra = (
+        "%@ param p shape=- kind=scalar domain=- :: Price.\n"
+        "%@ var i shape=S domain=integer role=primary drole=- lo=- hi=- :: Count.\n"
+    )
+    assert not _glued_fired(r"D_{s} + \mathit{pi}_{s} \geq h \forall s \in \mathcal{S}", extra)

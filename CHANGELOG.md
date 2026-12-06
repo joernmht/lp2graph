@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A product set as one name** (`rewrite-2026.12.0`, ADR-0018 point 18). New
+  M1b rule `glued_product`: an undeclared `\mathit` run that is exactly one
+  declared scalar parameter followed by one declared variable is their product
+  (`\mathit{My}_{p}` -> `M \cdot y_{p}`, the big-M idiom printed without a
+  sign). Before, such a run was refused as an undeclared name, or parsed as a
+  parameter when a symbol table declared it, with the variable gone from the
+  row.
+
 ## [0.5.0] - 2026-11-27
 
 ### Added

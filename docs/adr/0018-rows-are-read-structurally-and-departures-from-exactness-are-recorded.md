@@ -190,9 +190,24 @@ ratio parameter", "bind each index over its own family").
    weighs (lab ADR-0026, rule R9); without the declared sibling the row is
    refused as before.
 
+18. **A product set as one name is read as the product, when the name names
+   nothing** (`rewrite-2026.12.0`, rule `glued_product`). Publisher markup can
+   set two symbols in one `<mi>`: `\mathit{My}_{p}` for `M y_p`. Read as one
+   name, the run is refused as undeclared, or worse, a symbol table declares
+   it as a parameter, and then the row parses with its variable gone. The
+   rule reads the run as `M \cdot y_{p}` when all of this holds: the run is
+   not declared and not bound and is not the base of a declared label variant;
+   it is no Greek letter; exactly one split gives a declared *scalar parameter*
+   followed by a declared *variable* that is not called `p` (the spelling of a
+   prime: `W'` is `Wp`); the run stands in the algebra of a row, outside
+   scripts, sets and quantifier tails. The rule runs before the rules that make
+   names (Greek commands, primes, accents). Two parameters, a shaped parameter or two variables
+   set together are left for the parser to refuse. Found by solving a
+   translated model against the worked example of its paper (lab ADR-0029).
+
 ## Consequences
 
-- Rule table `rewrite-2026.11.3` (54 rules; `2026.11.0` had 52). On the lab corpus the rows that
+- Rule table `rewrite-2026.12.0` (55 rules; `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
   parse with their header rose from 9 % to 37 % with the lab's deterministic
   declarations (lab ADR-0026); the reader alone accounts for the first step,
   9 % to 18 %.

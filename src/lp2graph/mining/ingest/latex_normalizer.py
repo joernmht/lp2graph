@@ -1022,6 +1022,95 @@ def _declared_product_repl(m: re.Match[str], ctx: DocContext) -> str:
     return m.group(0)
 
 
+#: A run of two or more letters, bare or in ``\\mathit``: one name, or two
+#: names set without a space (publisher markup puts ``M y`` into one ``<mi>``;
+#: a corrected row may write ``Mx_{t, r}``).
+_GLUED_PRODUCT_RE = re.compile(
+    r"\\mathit\s*\{([A-Za-z]{2,})\}|(?<![\\A-Za-z0-9_{])([A-Za-z]{2,})(?![A-Za-z0-9])"
+)
+
+
+def _spell(name: str) -> str:
+    return name if len(name) == 1 else "\\mathit{" + name + "}"
+
+
+#: Runs that are spellings of ONE symbol, however they split: Greek letters
+#: (``\\pi`` is written ``pi``) are never a product of ``p`` and ``i``.
+_GREEK_NAMES = frozenset(
+    [
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "epsilon",
+        "zeta",
+        "eta",
+        "theta",
+        "iota",
+        "kappa",
+        "lambda",
+        "mu",
+        "nu",
+        "xi",
+        "omicron",
+        "pi",
+        "rho",
+        "sigma",
+        "tau",
+        "upsilon",
+        "phi",
+        "chi",
+        "psi",
+        "omega",
+        "ell",
+    ]
+)
+
+
+def _glued_product_repl(m: re.Match[str], ctx: DocContext) -> str:
+    """``\\mathit{My}_{p}`` (or a bare ``My_{p}``) with ``My`` undeclared, ``M`` a
+    declared scalar parameter and ``y`` a declared variable is the product
+    ``M \\cdot y_{p}``.
+
+    The reading needs all of: the run itself names nothing the document
+    declares or binds and is the base of no declared label variant
+    (``MY_max``); it is no Greek letter; exactly one split gives a scalar
+    parameter followed by a variable that is not called ``p`` (the spelling of
+    a prime); the run stands in the algebra of a row, outside scripts, sets
+    and quantifier tails. Anything else is left for the parser to refuse by
+    name.
+    """
+    if not ctx.has_header:
+        return m.group(0)
+    name = m.group(1) or m.group(2)
+    if name in ctx.declared or name in ctx.bound:
+        return m.group(0)
+    if any(d.startswith(name + "_") for d in ctx.declared):
+        return m.group(0)  # the base of a declared plain name such as MY_max
+    prefix = m.string[: m.start()]
+    if prefix.count("{") != prefix.count("}"):
+        return m.group(0)  # inside a script or set: never a product
+    start, tail = _row_algebra_span(m.string, m.start())
+    if not (start <= m.start() < tail):
+        return m.group(0)  # a quantifier tail lists sets, never products
+    if name.lower() in _GREEK_NAMES:
+        return m.group(0)
+    splits = [
+        (name[:k], name[k:])
+        for k in range(1, len(name))
+        if name[:k] in ctx.params
+        and name[:k] not in ctx.shaped
+        and name[k:] in ctx.variables
+        # a trailing p is the spelling of a prime (W' is Wp), here and in callers
+        # that fold primes before they normalize
+        and name[k:] not in ("p", "pp")
+    ]
+    if len(splits) != 1:
+        return m.group(0)
+    left, right = splits[0]
+    return _pad(m, f"{_spell(left)} \\cdot {_spell(right)}")
+
+
 def _bare_sub_repl(m: re.Match[str], ctx: DocContext) -> str:
     if not ctx.has_header:
         return m.group(0)
@@ -1225,6 +1314,21 @@ REWRITE_RULES: tuple[RewriteRule, ...] = (
     # The canonical spelling of a multi-character name is \mathit{name}, so
     # the bijective rewrite \lambda -> \mathit{lambda} makes Greek-named
     # models expressible without touching their meaning) -------------------
+    # Two declared names set as ONE run are a product, when the run itself
+    # names nothing: a scalar parameter followed by a variable
+    # (\\mathit{My}_{p} -> M \\cdot y_{p}; the big-M idiom printed without a
+    # sign). Found by solving a translated model against the worked example of
+    # its paper (lab ADR-0029): with the run read as one parameter the variable
+    # was gone from the row, and the parser accepted it. Runs BEFORE the rules
+    # that make names (Greek commands, primes, accents): only a run the source
+    # writes is a candidate, never a spelling of this normalizer (W' is Wp).
+    _ctx_rule(
+        "glued_product",
+        _GLUED_PRODUCT_RE,
+        _glued_product_repl,
+        "a scalar parameter and a variable set as one name are their product "
+        "(\\mathit{My}_{p} -> M \\cdot y_{p})",
+    ),
     _rule(
         "greek_ident",
         r"\\(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda"
