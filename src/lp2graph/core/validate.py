@@ -148,6 +148,18 @@ def _validate_constraint(
                         f"but must be shaped [{q.over!r}]"
                     )
 
+    # A restricted sum compares a dummy of its own with another index. The
+    # model has no shadowing: a binding that carries the name of a quantified
+    # index *is* that index, so a restriction on it restricts no loop.
+    for term in (*c.lhs, *c.rhs):
+        for r in term.operator_where:
+            if r.index in quantifier_indices:
+                errors.append(
+                    f"constraint {c.name!r}: term {term.ref!r} restricts its sum on "
+                    f"{r.index!r}, which the constraint quantifies (a summed index must "
+                    "not carry the name of a quantified one)"
+                )
+
     # Each side's terms validate against the available scope.
     scope = quantifier_indices | index_names  # bindings may use any of these
     for term in c.lhs:

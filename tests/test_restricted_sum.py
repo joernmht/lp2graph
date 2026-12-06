@@ -399,3 +399,28 @@ def test_a_letter_summed_in_one_term_is_no_index_of_a_row_without_a_tail() -> No
     assert result.ok, result.failures
     (constraint,) = result.formulation.constraints
     assert not any(t.operator_where for t in (*constraint.lhs, *constraint.rhs))
+
+
+def test_a_summed_letter_the_tail_names_as_well_keeps_its_sum_over_the_family() -> None:
+    # some papers list the summed letter among the quantifiers of the row; the
+    # canonical model has no shadowing, so that sum is not restricted
+    assert (
+        _read(
+            r"\sum_{q \in \mathcal{S}, q < s} D_{q} \leq \mathit{cap}_{s} "
+            r"\forall s \in \mathcal{S}, q \in \mathcal{S}"
+        )
+        == []
+    )
+
+
+def test_a_restriction_on_a_quantified_index_is_refused_by_validation() -> None:
+    from lp2graph.core.validate import ValidationError as SemanticError
+    from lp2graph.core.validate import validate
+
+    row = (
+        r"  & \sum_{q \in \mathcal{S}, q \leq s} D_{q} \le \mathit{cap}_{s} "
+        r"\qquad \forall s \in \mathcal{S},\; \forall q \in \mathcal{S} \tag{run} \\"
+    )
+    with pytest.raises(SemanticError) as refused:
+        validate(from_canonical_latex(_doc(_OBJ, row)))
+    assert any("which the constraint quantifies" in e for e in refused.value.errors)

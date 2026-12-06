@@ -1723,8 +1723,10 @@ def _sum_restrictions(
 
     def other_index(name: str, letter: str) -> bool:
         # a candidate: the row decides once all its letters are known
-        # (:func:`_settle_restrictions`)
-        return name != letter and not ctx.is_symbol(name)
+        # (:func:`_settle_restrictions`). A summed letter that the tail of the
+        # row names as well is no dummy of its own in the canonical model,
+        # which has no shadowing: such a sum keeps its reading over the family.
+        return name != letter and not ctx.is_symbol(name) and letter not in rd.outer
 
     out: list[tuple[str, str, str]] = []
     if upper is not None:
