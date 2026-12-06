@@ -126,7 +126,7 @@ derivable from a single source of truth.
 | `role` | Drives edge coloring: `lhs`, `rhs`, `objective`, `slack`, `aux`. |
 | `operator` | Aggregation: `none`, `sum`, `max`, `min`, `abs`, `indicator`, `modulo`. |
 | `operator_over` | Index families the operator aggregates over. |
-| `operator_where` | Restrictions of a `sum` relative to another index: `[{"index": "q", "restriction": "le_other", "other": "s"}]` is the running sum `\sum_{q \in S, q \le s}` (ADR-0019). Empty for a sum over whole families. |
+| `operator_where` | Restrictions of a `sum` relative to another index: `[{"index": "q", "restriction": "le_other", "other": "s"}]` is the running sum `\sum_{q \in S, q \le s}` (ADR-0019). Relations: `ne_other`, `lt_other`, `le_other`, `gt_other`, `ge_other`, compared by position in one family. A restriction on a loop that no binding of the term uses (a sum that counts) also states the family of that loop in `over`. Empty for a sum over whole families. |
 
 ## Objective
 
