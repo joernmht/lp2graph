@@ -837,6 +837,8 @@ class _Reader:
         #: letters this row binds (binders and tail); a declared symbol of the
         #: same name must not occur bare in the row (it would be the letter)
         self.shadowed: set[str] = set()
+        #: index letters the tail of the row names (the row quantifies them)
+        self.outer: set[str] = set()
         self.widened = False
         #: names the row for derived symbols (shared by the row's sub-readers)
         self.row_id = "row"
@@ -847,6 +849,7 @@ class _Reader:
         sub = _Reader(self.text, toks, self.ctx, widen=self.widen)
         sub.usage = self.usage
         sub.shadowed = self.shadowed
+        sub.outer = self.outer
         sub.row_id = self.row_id
         sub.counter = self.counter
         return sub
@@ -1648,18 +1651,47 @@ _RANGE_BINDER_RE = re.compile(r"^\s*([A-Za-z]\w*)\s*=\s*(.+?)\s*$")
 _RANGE_END_RE = re.compile(r"^\s*([A-Za-z]\w*)\s*(?:([+-])\s*1)?\s*$")
 #: ``q \\le s`` as one clause of a binder.
 _BINDER_RELATION_RE = re.compile(
-    r"^\s*([A-Za-z]\w*)\s*(\\leq?|\\geq?|<|>)(?![A-Za-z])\s*([A-Za-z]\w*)\s*$"
+    r"^\s*([A-Za-z]\w*)\s*(\\leq?|\\geq?|\\neq?|<|>)(?![A-Za-z])\s*([A-Za-z]\w*)\s*$"
 )
-_RELATION_SPELLED = {r"\le": r"\leq", r"\leq": r"\leq", r"\ge": r"\geq", r"\geq": r"\geq"}
-_RELATION_FLIPPED = {"<": ">", ">": "<", r"\leq": r"\geq", r"\geq": r"\leq"}
-_MEMBERSHIP_RE = re.compile(r"([A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*)\s*\\in(?![A-Za-z])")
+_RELATION_SPELLED = {
+    r"\le": r"\leq",
+    r"\leq": r"\leq",
+    r"\ge": r"\geq",
+    r"\geq": r"\geq",
+    r"\ne": r"\neq",
+    r"\neq": r"\neq",
+}
+_RELATION_FLIPPED = {"<": ">", ">": "<", r"\leq": r"\geq", r"\geq": r"\leq", r"\neq": r"\neq"}
 
 
 def _membership_letters(binder: str) -> set[str]:
-    """The letters a binder binds by a membership clause."""
+    r"""The letters a binder binds by a membership clause.
+
+    Read clause by clause: in ``i' \leq i, j \in S`` the letter ``i`` closes a
+    relation and is no subject of the membership that follows it.
+    """
     out: set[str] = set()
-    for m in _MEMBERSHIP_RE.finditer(binder):
-        out.update(part.strip() for part in m.group(1).split(","))
+    pending: list[str] = []
+    for cl in _split_clause_toks(_lex(binder)):
+        depths = _depths(cl)
+        at = next(
+            (
+                k
+                for k, t in enumerate(cl)
+                if depths[k] == 0 and t.kind == "cmd" and t.val in (r"\in", r"\ni")
+            ),
+            None,
+        )
+        if at is not None:
+            subject = cl[:at]
+            if all(t.kind in ("name", "open", "close") or t.val == "," for t in subject):
+                out.update(pending)
+                out.update(t.val for t in subject if t.kind == "name")
+            pending = []
+        elif all(t.kind == "name" or (t.kind == "op" and t.val == ",") for t in cl):
+            pending.extend(t.val for t in cl if t.kind == "name")
+        else:
+            pending = []
     return out
 
 
@@ -1674,7 +1706,9 @@ def _sum_restrictions(
 
     - a range ``q = 1 .. s`` / ``q = 1 .. s - 1`` (``q <= s`` / ``q < s``) and
       ``q = t .. T`` / ``q = t + 1 .. T`` (``q >= t`` / ``q > t``);
-    - a relation in the binder: ``q \le s``, ``q < s``, ``q \ge t``, ``q > t``.
+    - a relation in the binder: ``q \le s``, ``q < s``, ``q \ge t``, ``q > t``,
+      ``q \neq s``; written from the other index as well (``s < q`` next to
+      ``q \in S``).
 
     The other index must be an index letter (no declared symbol) that the row
     binds over the same family as the summed letter, so that positions in that
@@ -1933,19 +1967,22 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
             if wm and ctx.shape(cl[0].val) and len(ctx.shape(cl[0].val)) == 1:
                 restrictions.append("WHERE " + wm.group(1) + " " + " ".join(src_cl.split()))
                 continue
-        # an outer index compared with a letter this binder binds by a
-        # membership: the sum runs over that letter, restricted relative to
-        # the outer index. The clause binds nothing; the restriction itself
-        # is read by _sum_restrictions.
+        # an index the row quantifies, compared with a letter this binder
+        # binds by a membership: the sum runs over that letter, restricted
+        # relative to the outer index. The clause binds nothing; the
+        # restriction itself is read by _sum_restrictions. Where the row
+        # names no such index, the letter stays a letter of the sum.
         if (
             not tail
             and len(cl) == 3
             and len(rels) == 1
             and rels[0] == 1
+            and cl[1].val != "="
             and cl[0].kind == "name"
             and cl[2].kind == "name"
             and cl[2].val in members
             and cl[0].val not in members
+            and cl[0].val in rd.outer
             and not ctx.is_symbol(cl[0].val)
         ):
             widened = True
@@ -2803,6 +2840,7 @@ def _canonicalize(
     rels = _relations(alg)
     rd = _Reader(text, alg, ctx, widen=widen)
     rd.row_id = row_id
+    rd.outer = {t.val for t in tail if t.kind == "name" and not ctx.is_symbol(t.val)}
     widened = False
 
     def side(lo: int, hi: int) -> list[_Mono]:
@@ -2941,7 +2979,16 @@ def _canonicalize(
                         fams = rd.usage.get(lm.group()) if lm else None
                         if lm and lm.group() not in bound_here and fams and len(fams) == 1:
                             scope[lm.group()] = next(iter(fams))
-    sides = [[_settle_restrictions(m, scope) for m in monos] for monos in sides]
+    # A restriction may name an index of the row only. Without a tail the
+    # implicit quantifier binds the free letters that no sum of the row binds:
+    # a letter summed in one term and free in another is not an index of the row.
+    summed_somewhere = {letter for monos in sides for m in monos for letter, _fam in m.sums}
+    row_scope = {
+        letter: fam
+        for letter, fam in scope.items()
+        if letter in bound_letters or letter not in summed_somewhere
+    }
+    sides = [[_settle_restrictions(m, row_scope) for m in monos] for monos in sides]
     if widened:
         _merge_guard(sides, ctx)
     out = _emit_side(sides[0], ctx, scope)

@@ -49,18 +49,17 @@ translated rows in a dozen papers hold a sum of this kind.
    those of any sum: the topology of templates does not change, as it does not
    change for an offset `t - 1`.
 5. **Reader** (`rewrite-2026.12.1`): a range `q = 1 .. s`, `q = 1 .. s - 1`,
-   `q = t .. T`, `q = t + 1 .. T` and a binder relation `q \le s` are stated as
-   restricted sums when the row binds the other index over the same family as
-   the summed letter; the row settles that once all its letters are read. A
-   relation written from the outer index (`i < j` next to `j \in S`) restricts
-   the letter the binder binds and no longer makes the outer index a letter of
-   the sum. Anything else is taken over the whole family
-   and recorded as widened, as before: `s + 1` as an upper end, a numeric lower
-   end above the first element, an end over another family.
-6. **Schema version**: the field is optional and additive. The schema stays
-   `0.1.0` (ADR-0004 is not ratified, and the v0.1 schema is expected to grow);
-   `schema/canonical.schema.json` and the pydantic model change together. A
-   document that uses the field is not readable by lp2graph 0.5 and older.
+   `q = t .. T`, `q = t + 1 .. T` and a binder relation `q \le s`, `q < s`,
+   `q \ge s`, `q > s`, `q \neq s` are stated as restricted sums when the row
+   binds the other index over the same family as the summed letter; the row
+   settles that once all its letters are read. Without a tail, an index of
+   the row is a free letter that no sum of the row binds. A relation written
+   from an index the tail quantifies (`i < j` next to `j \in S`) restricts
+   the letter the binder binds and no longer makes that index a letter of the
+   sum; where the tail names no such index, the letter stays a letter of the
+   sum and the restriction holds between the two letters. A candidate that
+   fails is dropped, and the sum runs over the whole family: the widening
+   recorded before this decision.
 
 ## Consequences
 

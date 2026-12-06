@@ -339,3 +339,63 @@ def test_a_restriction_between_a_used_dummy_and_a_counting_loop_grounds() -> Non
         f, Instance(cardinalities={"S": 3, "T": 1}, parameters={"cap": [1, 1, 1], "M": 9})
     )
     assert result.objective == pytest.approx(3.0)
+
+
+_PAIRS = (
+    "%@ var W shape=S,S domain=non_negative role=primary drole=- lo=- hi=- :: flow\n"
+    "%@ letter r over=S :: index letter\n"
+)
+
+
+def _lhs_term(row: str) -> Term:
+    doc = _doc(_OBJ, "  & " + row + r" \tag{run} \\", header=_HEADER + _LETTERS + _PAIRS)
+    result = ingest_latex(doc, source="running.tex")
+    assert result.ok, result.failures
+    (constraint,) = result.formulation.constraints
+    (term,) = constraint.lhs
+    return term
+
+
+def test_two_sums_in_a_row_keep_the_index_of_the_row_out_of_the_sum() -> None:
+    # "r \leq s" closes the first binder: the s that follows it is no subject
+    # of the membership "q \in S", and stays the index of the row
+    term = _lhs_term(
+        r"\sum_{r \in \mathcal{S}, r \leq s} \sum_{q \in \mathcal{S}, s < q} W_{r,q} "
+        r"\leq \mathit{cap}_{s} \forall s \in \mathcal{S}"
+    )
+    assert term.operator_over == ("S", "S")
+    assert sorted((r.index, r.restriction, r.other) for r in term.operator_where) == [
+        ("q", "gt_other", "s"),
+        ("r", "le_other", "s"),
+    ]
+
+
+@pytest.mark.parametrize("spelled", [r"\neq", r"\ne"])
+def test_a_sum_over_all_but_the_element_of_the_row(spelled: str) -> None:
+    assert _read(
+        rf"\sum_{{q \in \mathcal{{S}}, q {spelled} s}} D_{{q}} \leq \mathit{{cap}}_{{s}} "
+        r"\forall s \in \mathcal{S}"
+    ) == [("q", "ne_other", "s")]
+
+
+def test_a_letter_the_row_does_not_quantify_stays_a_letter_of_the_sum() -> None:
+    # no tail names r: the sum runs over the pairs, restricted between its two letters
+    term = _lhs_term(r"\sum_{q \in \mathcal{S}, r < q} W_{r,q} \leq M")
+    assert term.operator_over == ("S", "S")
+    assert [(r.index, r.restriction, r.other) for r in term.operator_where] == [
+        ("q", "gt_other", "r")
+    ]
+
+
+def test_a_letter_summed_in_one_term_is_no_index_of_a_row_without_a_tail() -> None:
+    # r is summed on the right and free on the left: the implicit quantifier
+    # does not bind it, so "q \neq r" has nothing to compare with and is dropped
+    doc = _doc(
+        _OBJ,
+        r"  & \sum_{q \in \mathcal{S}, q \neq r} W_{q,r} = \sum_{r \in \mathcal{S}} D_{r} \tag{run} \\",
+        header=_HEADER + _LETTERS + _PAIRS,
+    )
+    result = ingest_latex(doc, source="running.tex")
+    assert result.ok, result.failures
+    (constraint,) = result.formulation.constraints
+    assert not any(t.operator_where for t in (*constraint.lhs, *constraint.rhs))
