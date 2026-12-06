@@ -262,7 +262,8 @@
             "properties": {
               "index": { "$ref": "#/$defs/identifier", "description": "The summed dummy, as the term's bindings name it." },
               "restriction": { "enum": ["ne_other", "lt_other", "le_other", "gt_other", "ge_other"] },
-              "other": { "$ref": "#/$defs/identifier", "description": "A quantifier index of the row, or another dummy of the term." }
+              "other": { "$ref": "#/$defs/identifier", "description": "A quantifier index of the row, or another dummy of the term." },
+              "over": { "type": ["string", "null"], "default": null, "description": "The summed family of the restricted loop, stated only when no binding of the term uses the dummy (a counting loop)." }
             }
           }
         }

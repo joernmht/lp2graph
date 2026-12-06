@@ -1651,6 +1651,16 @@ _BINDER_RELATION_RE = re.compile(
     r"^\s*([A-Za-z]\w*)\s*(\\leq?|\\geq?|<|>)(?![A-Za-z])\s*([A-Za-z]\w*)\s*$"
 )
 _RELATION_SPELLED = {r"\le": r"\leq", r"\leq": r"\leq", r"\ge": r"\geq", r"\geq": r"\geq"}
+_RELATION_FLIPPED = {"<": ">", ">": "<", r"\leq": r"\geq", r"\geq": r"\leq"}
+_MEMBERSHIP_RE = re.compile(r"([A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*)\s*\\in(?![A-Za-z])")
+
+
+def _membership_letters(binder: str) -> set[str]:
+    """The letters a binder binds by a membership clause."""
+    out: set[str] = set()
+    for m in _MEMBERSHIP_RE.finditer(binder):
+        out.update(part.strip() for part in m.group(1).split(","))
+    return out
 
 
 def _sum_restrictions(
@@ -1701,13 +1711,21 @@ def _sum_restrictions(
             elif low.group(2) == "+":
                 out.append((letter, ">", low.group(1)))
         return out
+    members = _membership_letters(binder)
     for clause in re.split(r"[,;:|]|\\mid(?![A-Za-z])|\\colon(?![A-Za-z])", binder):
         m = _BINDER_RELATION_RE.match(clause)
-        if m is None or m.group(1) not in families:
+        if m is None:
             continue
-        letter, rel, other = m.group(1), m.group(2), m.group(3)
+        left, rel, right = m.group(1), _RELATION_SPELLED.get(m.group(2), m.group(2)), m.group(3)
+        if left in families and (left in members or right not in members):
+            letter, other = left, right  # the summed letter stands first
+        elif right in families and right in members:
+            # i < j next to a membership of j: the sum runs over j
+            letter, rel, other = right, _RELATION_FLIPPED[rel], left
+        else:
+            continue
         if other_index(other, letter):
-            out.append((letter, _RELATION_SPELLED.get(rel, rel), other))
+            out.append((letter, rel, other))
     return out
 
 
@@ -1742,6 +1760,9 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
     widened = False
     range_open = False  # inside "i = 1, 2, ..., n": the items after the first
     pending: list[str] = []  # lone letters waiting for a following ``\in``
+    # letters this binder binds by a membership; a relation between an outer
+    # index and one of them restricts that letter and binds nothing
+    members = set() if tail else _membership_letters(src)
 
     def bind(letter: str, fam: str | None, *, exact: bool) -> None:
         nonlocal widened
@@ -1912,6 +1933,23 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
             if wm and ctx.shape(cl[0].val) and len(ctx.shape(cl[0].val)) == 1:
                 restrictions.append("WHERE " + wm.group(1) + " " + " ".join(src_cl.split()))
                 continue
+        # an outer index compared with a letter this binder binds by a
+        # membership: the sum runs over that letter, restricted relative to
+        # the outer index. The clause binds nothing; the restriction itself
+        # is read by _sum_restrictions.
+        if (
+            not tail
+            and len(cl) == 3
+            and len(rels) == 1
+            and rels[0] == 1
+            and cl[0].kind == "name"
+            and cl[2].kind == "name"
+            and cl[2].val in members
+            and cl[0].val not in members
+            and not ctx.is_symbol(cl[0].val)
+        ):
+            widened = True
+            continue
         # a range or bound on a letter: i = 1, ..., n / i \ge 2 / i = 1
         if (
             cl[0].kind == "name"

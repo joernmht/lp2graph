@@ -85,6 +85,27 @@ def _pair(term: Term, bound: Collection[str]) -> tuple[list[Loop], list[tuple[st
         if pick is not None:
             taken.add(pick)
         loops.append(Loop(family=fam, dummy=pick))
+    # A loop the referent does not vary with has no dummy of its own. A
+    # restriction that names one (``\\sum_{m \\in S, m \\le i} 1``) gives the
+    # first such loop of its family that name.
+    for r in term.operator_where:
+        if r.over is None:
+            continue
+        for k, loop in enumerate(loops):
+            if loop.dummy is None and loop.family == r.over:
+                loops[k] = Loop(family=loop.family, dummy=r.index)
+                break
+    # The other side of a restriction may be a counting loop too
+    # (``\\sum_{a, b, a < b} 1`` counts pairs). It is named when exactly one
+    # loop without a dummy is left; with several the model does not say which.
+    named = {loop.dummy for loop in loops if loop.dummy is not None}
+    for r in term.operator_where:
+        if r.other in named or r.other in bound or r.other in {d for d, _ in free}:
+            continue
+        open_loops = [k for k, loop in enumerate(loops) if loop.dummy is None]
+        if len(open_loops) == 1:
+            loops[open_loops[0]] = Loop(family=loops[open_loops[0]].family, dummy=r.other)
+            named.add(r.other)
     return loops, [(d, f) for d, f in free if d not in taken]
 
 
@@ -137,7 +158,8 @@ def aggregation_loops(term: Term, bound: Collection[str]) -> tuple[Loop, ...]:
     named = sorted(
         [loop for loop in loops if loop.dummy is not None]
         + [Loop(family=f, dummy=d) for d, f in left],
-        key=lambda loop: first_use[loop.dummy or ""],
+        # a counting loop named by a restriction comes after the dummies in use
+        key=lambda loop: first_use.get(loop.dummy or "", len(first_use)),
     )
     return (*named, *(loop for loop in loops if loop.dummy is None))
 

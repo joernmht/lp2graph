@@ -284,6 +284,7 @@ def _operator_data(term: Term, position: object) -> dict[str, object]:
     if term.operator_where:
         data["operator_where"] = [
             {"index": r.index, "restriction": r.restriction, "other": r.other}
+            | ({"over": r.over} if r.over is not None else {})
             for r in term.operator_where
         ]
     return data

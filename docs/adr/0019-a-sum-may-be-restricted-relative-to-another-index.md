@@ -32,6 +32,11 @@ translated rows in a dozen papers hold a sum of this kind.
    `gt_other`, `ge_other`, the comparison relations a quantifier may carry.
    Both sides are compared by their position in their index family. The field
    is empty for a sum over whole families, and only a `sum` may carry it.
+   A sum may also count (`\sum_{m \in S, m \le i} 1` is the number of elements
+   up to `i`): no binding names `m`, so the restriction states the summed
+   family of its loop in `over`. `over` is absent for a dummy the bindings
+   use. A restriction between a used dummy and a counting loop is stored on
+   the counting loop (`q < r` as `r > q`).
 2. **Canonical LaTeX**: the restriction is written in the binder, after the
    memberships: `\sum_{q \in \mathcal{S}, q \leq s} D_{q}`. The spellings are
    those of quantifier restrictions. A restriction on an index the binder does
@@ -45,8 +50,11 @@ translated rows in a dozen papers hold a sum of this kind.
    change for an offset `t - 1`.
 5. **Reader** (`rewrite-2026.12.1`): a range `q = 1 .. s`, `q = 1 .. s - 1`,
    `q = t .. T`, `q = t + 1 .. T` and a binder relation `q \le s` are stated as
-   restricted sums when the other index is an index letter over the same
-   family as the summed letter. Anything else is taken over the whole family
+   restricted sums when the row binds the other index over the same family as
+   the summed letter; the row settles that once all its letters are read. A
+   relation written from the outer index (`i < j` next to `j \in S`) restricts
+   the letter the binder binds and no longer makes the outer index a letter of
+   the sum. Anything else is taken over the whole family
    and recorded as widened, as before: `s + 1` as an upper end, a numeric lower
    end above the first element, an end over another family.
 6. **Schema version**: the field is optional and additive. The schema stays

@@ -262,3 +262,80 @@ def test_a_range_up_to_a_number_nobody_binds_stays_a_sum_over_the_family() -> No
     assert result.ok, result.failures
     (term,) = result.formulation.objective.terms
     assert term.operator_over == ("S",) and term.operator_where == ()
+
+
+def test_a_restricted_sum_may_count() -> None:
+    # \sum_{m \le i} 1 is the number of elements up to i: no binding names m,
+    # so the restriction states the family of its loop
+    row = r"  & \sum_{m \in \mathcal{S}, m \leq s} 1 - \sum_{m \in \mathcal{S}, m \leq s} D_{m} \ge 0 \qquad \forall s \in \mathcal{S} \tag{run} \\"
+    f = from_canonical_latex(_doc(_OBJ, row))
+    count, running = f.constraints[0].lhs
+    assert count.ref_kind == "literal"
+    assert [(r.index, r.over) for r in count.operator_where] == [("m", "S")]
+    assert [(r.index, r.over) for r in running.operator_where] == [("m", None)]
+    text = to_canonical_latex(f)
+    assert r"\sum_{m \in \mathcal{S}, m \leq s} 1" in text
+    assert from_canonical_latex(text) == f
+    with pytest.raises(ValidationError, match="must state the summed family"):
+        Term(
+            ref="_const",
+            ref_kind="literal",
+            coefficient=1,
+            role="lhs",
+            operator="sum",
+            operator_over=("S",),
+            operator_where=[{"index": "m", "restriction": "le_other", "other": "s"}],
+        )
+    with pytest.raises(ValidationError, match="decides its family"):
+        _term(operator_where=[{"index": "q", "restriction": "le_other", "other": "s", "over": "S"}])
+
+
+def test_the_solver_counts_only_the_admitted_elements() -> None:
+    pytest.importorskip("pulp")
+    from lp2graph.solve.grounder import solve
+    from lp2graph.solve.instance import Instance
+
+    # row s: s - (D_1 + .. + D_s) >= 0, so the running sum is at most s: total 3
+    row = r"  & \sum_{m \in \mathcal{S}, m \leq s} 1 - \sum_{m \in \mathcal{S}, m \leq s} D_{m} \ge 0 \qquad \forall s \in \mathcal{S} \tag{run} \\"
+    f = from_canonical_latex(_doc(_OBJ, row))
+    result = solve(
+        f, Instance(cardinalities={"S": 3, "T": 1}, parameters={"cap": [0, 0, 0], "M": 9})
+    )
+    assert result.objective == pytest.approx(3.0)
+
+
+def test_a_relation_next_to_a_membership_restricts_the_summed_letter() -> None:
+    # \sum_{q \in S, s < q}: the sum runs over q; s is the index of the row
+    assert _read(
+        r"\sum_{q \in \mathcal{S}, s < q} D_{q} \leq \mathit{cap}_{s} \forall s \in \mathcal{S}"
+    ) == [("q", "gt_other", "s")]
+    # both letters bound by the binder: a restriction between two dummies
+    doc = _doc(
+        r"  \max\quad & \sum_{q \in \mathcal{S}, r \in \mathcal{S}, q < r} D_{q} \tag{total} \\",
+        header=_HEADER + _LETTERS,
+    )
+    result = ingest_latex(doc, source="running.tex")
+    assert result.ok, result.failures
+
+
+def test_a_restriction_between_a_used_dummy_and_a_counting_loop_grounds() -> None:
+    pytest.importorskip("pulp")
+    from lp2graph.solve.grounder import solve
+    from lp2graph.solve.instance import Instance
+
+    # \sum_{q, r, q < r} D_q counts the r above q: 2 D_1 + 1 D_2 + 0 D_3
+    obj = r"  \max\quad & \sum_{q \in \mathcal{S}, r \in \mathcal{S}, q < r} D_{q} \tag{total} \\"
+    cap = r"  & D_{s} \le \mathit{cap}_{s} \qquad \forall s \in \mathcal{S} \tag{run} \\"
+    f = from_canonical_latex(_doc(obj, cap))
+    (term,) = f.objective.terms
+    assert [(r.index, r.restriction, r.other, r.over) for r in term.operator_where] == [
+        ("r", "gt_other", "q", "S")
+    ]
+    text = to_canonical_latex(f)
+    assert (
+        from_canonical_latex(text) == f and to_canonical_latex(from_canonical_latex(text)) == text
+    )
+    result = solve(
+        f, Instance(cardinalities={"S": 3, "T": 1}, parameters={"cap": [1, 1, 1], "M": 9})
+    )
+    assert result.objective == pytest.approx(3.0)

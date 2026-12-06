@@ -835,6 +835,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
     operator = "none"
     operator_over: tuple[str, ...] = ()
     operator_where: tuple[SumRestriction, ...] = ()
+    families_of_sum: dict[str, str] = {}
 
     pre, text = _take_numeric_prefactor(text)
     if pre is not None and not text:
@@ -862,6 +863,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
                     "a quantifier of the row nor by the binder"
                 )
         env = {**env, **summed}
+        families_of_sum = summed
         text = rest.strip()
     elif text.startswith(r"\left|"):
         operator = "abs"
@@ -917,7 +919,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
             role=role,
             operator=operator,
             operator_over=operator_over,
-            operator_where=operator_where,
+            operator_where=_with_loop_families(operator_where, families_of_sum, ()),
         )
 
     name, bindings = _parse_referent(text, sym)
@@ -952,7 +954,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
         role=role,
         operator=operator,
         operator_over=operator_over,
-        operator_where=operator_where,
+        operator_where=_with_loop_families(operator_where, families_of_sum, tuple(bindings)),
     )
 
 
@@ -1234,6 +1236,41 @@ def _merge_shared_family_clauses(clauses: list[str]) -> list[str]:
         out.append(cl)
     out.extend(pending)
     return out
+
+
+def _with_loop_families(
+    restrictions: tuple[SumRestriction, ...],
+    summed: dict[str, str],
+    bindings: tuple[Binding, ...],
+) -> tuple[SumRestriction, ...]:
+    """State the summed family of every restricted loop no binding uses (a
+    counting loop: ``\\sum_{m \\in S, m \\le i} 1``).
+
+    A restriction is stored on the counting loop when it relates one to a
+    dummy the bindings use: ``\\sum_{q, r, q < r} D_{q}`` counts the ``r``
+    above ``q`` and is kept as ``r > q``, so that the loop without a slot is
+    the one that is named.
+    """
+    flipped = {
+        "lt_other": "gt_other",
+        "gt_other": "lt_other",
+        "le_other": "ge_other",
+        "ge_other": "le_other",
+        "ne_other": "ne_other",
+    }
+    used = {binding_base(b.expr) for b in bindings}
+    out: list[SumRestriction] = []
+    for r in restrictions:
+        if r.index in used and r.other in summed and r.other not in used:
+            r = SumRestriction(
+                index=r.other,
+                restriction=flipped[r.restriction],
+                other=r.index,
+            )
+        if r.index not in used:
+            r = r.model_copy(update={"over": summed[r.index]})
+        out.append(r)
+    return tuple(out)
 
 
 def _take_sum_restrictions(sub: str) -> tuple[str, tuple[SumRestriction, ...]]:

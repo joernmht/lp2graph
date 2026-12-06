@@ -222,11 +222,17 @@ class SumRestriction(_Frozen):
     ``other="s"``. ``index`` is the dummy as the term's bindings name it;
     ``other`` is an index a quantifier of the row binds, or another dummy of
     the same term. Both are compared by their position in their index family.
+
+    A sum may also count: ``\\sum_{m \\in S, m \\le i} 1`` is the number of
+    elements up to ``i``, and no binding names ``m``. Such a restriction states
+    the summed family of its loop in ``over``; it is ``None`` for a dummy the
+    bindings use, whose family is that of the slot it fills.
     """
 
     index: Identifier
     restriction: SumRelation
     other: Identifier
+    over: Identifier | None = None
 
     @model_validator(mode="after")
     def _check_distinct(self) -> SumRestriction:
@@ -286,10 +292,16 @@ class Term(_Frozen):
             )
         dummies = {_binding_base(b.expr) for b in self.bindings}
         for r in self.operator_where:
-            if r.index not in dummies:
+            if r.index in dummies:
+                if r.over is not None:
+                    raise ValueError(
+                        f"term {self.ref!r}: sum restriction on {r.index!r} states a family "
+                        f"({r.over!r}), but a binding uses that dummy and decides its family"
+                    )
+            elif r.over is None or r.over not in self.operator_over:
                 raise ValueError(
-                    f"term {self.ref!r}: sum restriction on {r.index!r}, which no binding "
-                    "of the term uses (a restricted loop must feed a slot of the referent)"
+                    f"term {self.ref!r}: sum restriction on {r.index!r}, which no binding of "
+                    "the term uses; it must state the summed family of its loop in 'over'"
                 )
         return self
 
