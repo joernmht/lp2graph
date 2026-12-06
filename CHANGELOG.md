@@ -17,12 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   described by `nl.describe`, and in `schema/canonical.schema.json`. The
   schema version stays `0.1.0`; a document that uses the field needs this
   version of the library.
+  A sum may also count (`\sum_{m \in S, m \le i} 1`): the restriction then
+  states the family of its loop (`SumRestriction.over`).
 - **The reader states a running sum as a restricted sum** (`rewrite-2026.12.1`):
   `\sum_{q = 1}^{s}`, `\sum_{q = 1}^{s - 1}`, `\sum_{q = t}^{T}`,
-  `\sum_{q = t + 1}^{T}` and `\sum_{q \le s}` with the other index over the same
-  family. Such a sum used to be taken over the whole family (a recorded
-  widening that loosened every instance), and two running sums of one
-  variable in one row were refused.
+  `\sum_{q = t + 1}^{T}` and a binder relation (`q \le s`, `q < s`, `q \ge s`,
+  `q > s`, `q \neq s`, also written from the other index: `s < q` next to
+  `q \in S`), with the other index bound by the row over the same family.
+  Such a sum used to be taken over the whole family (a recorded widening that
+  changed every instance), two running sums of one variable in one row were
+  refused, and a relation written from the index of the row made that index
+  a letter of the sum.
 - **A product set as one name** (`rewrite-2026.12.0`, ADR-0018 point 18). New
   M1b rule `glued_product`: an undeclared `\mathit` run that is exactly one
   declared scalar parameter followed by one declared variable is their product
