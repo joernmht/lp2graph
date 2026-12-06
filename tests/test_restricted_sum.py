@@ -238,3 +238,27 @@ def test_an_end_over_another_family_is_no_restriction() -> None:
     # t runs over the trains; positions of stations and trains do not compare
     row = r"\sum_{q = 1}^{t} D_{q} \leq M \forall t \in \mathcal{T}"
     assert _read(row) == []
+
+
+def test_the_row_decides_once_all_its_letters_are_read() -> None:
+    # No letter record: q takes its family from D, s from the quantifier that
+    # follows the sum. The restriction is settled when the row is complete.
+    doc = _doc(
+        _OBJ,
+        r"  & \sum_{q = 1}^{s} D_{q} \leq \mathit{cap}_{s} \forall s \in \mathcal{S} \tag{run} \\",
+    )
+    result = ingest_latex(doc, source="running.tex")
+    assert result.ok, result.failures
+    (term,) = result.formulation.constraints[0].lhs
+    assert [(r.index, r.restriction, r.other) for r in term.operator_where] == [
+        ("q", "le_other", "s")
+    ]
+
+
+def test_a_range_up_to_a_number_nobody_binds_stays_a_sum_over_the_family() -> None:
+    # n is no index of the row (an objective has none): the range is the family
+    doc = _doc(r"  \max\quad & \sum_{q = 1}^{n} D_{q} \tag{total} \\")
+    result = ingest_latex(doc, source="running.tex")
+    assert result.ok, result.failures
+    (term,) = result.formulation.objective.terms
+    assert term.operator_over == ("S",) and term.operator_where == ()

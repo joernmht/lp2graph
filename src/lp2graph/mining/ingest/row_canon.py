@@ -1666,22 +1666,21 @@ def _sum_restrictions(
       ``q = t .. T`` / ``q = t + 1 .. T`` (``q >= t`` / ``q > t``);
     - a relation in the binder: ``q \le s``, ``q < s``, ``q \ge t``, ``q > t``.
 
-    The other index must be an index letter (no declared symbol) over the same
-    family as the summed letter, so that positions in that family compare.
-    Anything else (``s + 1`` as an upper end, a numeric lower end above the
-    first element, an end over another family) is left to the widening the
-    caller records: such a sum is taken over the whole family, as before.
+    The other index must be an index letter (no declared symbol) that the row
+    binds over the same family as the summed letter, so that positions in that
+    family compare; the row settles that once all its letters are read
+    (:func:`_settle_restrictions`). Anything else (``s + 1`` as an upper end, a
+    numeric lower end above the first element, an end over another family) is
+    left to the widening the caller records: such a sum is taken over the
+    whole family, as before.
     """
     ctx = rd.ctx
     families = dict(pairs)
 
     def other_index(name: str, letter: str) -> bool:
-        return (
-            name != letter
-            and not ctx.is_symbol(name)
-            and name not in ctx.indices
-            and _letter_family(name, rd) == families.get(letter)
-        )
+        # a candidate: the row decides once all its letters are known
+        # (:func:`_settle_restrictions`)
+        return name != letter and not ctx.is_symbol(name)
 
     out: list[tuple[str, str, str]] = []
     if upper is not None:
@@ -2433,6 +2432,8 @@ def _emit_side(monos: list[_Mono], ctx: RowContext, scope: dict[str, str] | None
         return "0"
     parts: list[str] = []
     for k, m in enumerate(monos):
+        # a restriction is written only where this row binds its other index
+        m = _settle_restrictions(m, scope or {})
         sign, body = _emit_mono(m, ctx, scope)
         if k == 0:
             parts.append(("- " if sign < 0 else "") + body)
@@ -2667,6 +2668,27 @@ def _epigraph(
     return out, rows
 
 
+def _settle_restrictions(m: _Mono, scope: dict[str, str]) -> _Mono:
+    """Keep the restrictions of a sum that the row can state exactly.
+
+    A restriction compares a summed letter with another index by position in
+    one family. It holds only when the other index is bound in this row (a
+    quantified letter, or another letter of the same sum) over the family of
+    the summed letter. A candidate that fails is dropped, and the sum runs
+    over the whole family: the widening the reader has always recorded.
+    """
+    if not m.where:
+        return m
+    summed = dict(m.sums)
+    reach = {**scope, **summed}
+    kept = tuple(
+        (letter, rel, other)
+        for letter, rel, other in m.where
+        if letter in summed and reach.get(other) == summed[letter]
+    )
+    return m if kept == m.where else replace(m, where=kept)
+
+
 def _merge_guard(sides: list[list[_Mono]], ctx: RowContext) -> None:
     """Widening must not merge terms the source keeps apart.
 
@@ -2868,8 +2890,6 @@ def _canonicalize(
             for sym in (*m.syms, *m.dens):
                 if not sym.subs and sym.name in rd.shadowed:
                     raise _Refuse(f"bound letter {sym.name!r} used as a value")
-    if widened:
-        _merge_guard(sides, ctx)
     # the letters in scope of every term: the tail's, or (no tail) the free
     # letters the implicit quantifier will bind over their one usage family
     scope = dict(pairs)
@@ -2883,6 +2903,9 @@ def _canonicalize(
                         fams = rd.usage.get(lm.group()) if lm else None
                         if lm and lm.group() not in bound_here and fams and len(fams) == 1:
                             scope[lm.group()] = next(iter(fams))
+    sides = [[_settle_restrictions(m, scope) for m in monos] for monos in sides]
+    if widened:
+        _merge_guard(sides, ctx)
     out = _emit_side(sides[0], ctx, scope)
     for k, cmp in enumerate(cmps):
         out += f" {_REL_OUT[cmp]} " + _emit_side(sides[k + 1], ctx, scope)
