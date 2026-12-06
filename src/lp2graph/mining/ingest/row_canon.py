@@ -778,6 +778,9 @@ class _Mono:
     #: expressions. It has no canonical spelling of its own; a row may carry
     #: one only where it can be rewritten exactly, anything else is refused.
     pw: _Piecewise | None = None
+    #: Restrictions of the sums relative to another index of the row:
+    #: ``(letter, relation, other)`` for ``\\sum_{q \\in S, q \\leq s}``.
+    where: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1306,13 +1309,21 @@ class _Reader:
         body = self.term()
         pairs, widened = _binder_clauses(binder, upper, self, tail=False)
         self.widened = self.widened or widened
+        where = _sum_restrictions(binder, upper, pairs, self)
         letters = [p[0] for p in pairs]
         out: list[_Mono] = []
         for m in body:
             if any(letter in dict(m.sums) for letter in letters):
                 raise _Refuse("nested sums reuse a binder letter")
             src = " ".join(binder.split()) + ("^" + " ".join(upper.split()) if upper else "")
-            out.append(replace(m, sums=tuple(pairs) + m.sums, origin=(src, *m.origin)))
+            out.append(
+                replace(
+                    m,
+                    sums=tuple(pairs) + m.sums,
+                    origin=(src, *m.origin),
+                    where=tuple(where) + m.where,
+                )
+            )
         return out
 
     def symbol(self, name: str) -> _Sym:
@@ -1535,6 +1546,7 @@ def _mul(a: list[_Mono], b: list[_Mono]) -> list[_Mono]:
                     x.dens + y.dens,
                     x.origin + y.origin,
                     x.pw or y.pw,
+                    x.where + y.where,
                 )
             )
     return out
@@ -1628,6 +1640,76 @@ def _split_clause_toks(toks: list[_Tok]) -> list[list[_Tok]]:
 
 def _is_dots(t: _Tok) -> bool:
     return (t.kind == "cmd" and t.val in _DOTS) or (t.kind == "op" and t.val in ".…")
+
+
+#: ``q = lower`` as the whole binder of a range sum.
+_RANGE_BINDER_RE = re.compile(r"^\s*([A-Za-z]\w*)\s*=\s*(.+?)\s*$")
+#: A range end that is another index of the row: ``s``, ``s - 1``, ``s + 1``.
+_RANGE_END_RE = re.compile(r"^\s*([A-Za-z]\w*)\s*(?:([+-])\s*1)?\s*$")
+#: ``q \\le s`` as one clause of a binder.
+_BINDER_RELATION_RE = re.compile(
+    r"^\s*([A-Za-z]\w*)\s*(\\leq?|\\geq?|<|>)(?![A-Za-z])\s*([A-Za-z]\w*)\s*$"
+)
+_RELATION_SPELLED = {r"\le": r"\leq", r"\leq": r"\leq", r"\ge": r"\geq", r"\geq": r"\geq"}
+
+
+def _sum_restrictions(
+    binder: str, upper: str | None, pairs: list[tuple[str, str]], rd: _Reader
+) -> list[tuple[str, str, str]]:
+    r"""The restrictions of a sum relative to another index of the row.
+
+    A sum that runs up to (or from) the index of the row is no sum over the
+    family: ``\sum_{q = 1}^{s} D_{q}`` under ``\forall s`` is a running sum.
+    The canonical model states it as ``\sum_{q \in S, q \leq s}``. Read here:
+
+    - a range ``q = 1 .. s`` / ``q = 1 .. s - 1`` (``q <= s`` / ``q < s``) and
+      ``q = t .. T`` / ``q = t + 1 .. T`` (``q >= t`` / ``q > t``);
+    - a relation in the binder: ``q \le s``, ``q < s``, ``q \ge t``, ``q > t``.
+
+    The other index must be an index letter (no declared symbol) over the same
+    family as the summed letter, so that positions in that family compare.
+    Anything else (``s + 1`` as an upper end, a numeric lower end above the
+    first element, an end over another family) is left to the widening the
+    caller records: such a sum is taken over the whole family, as before.
+    """
+    ctx = rd.ctx
+    families = dict(pairs)
+
+    def other_index(name: str, letter: str) -> bool:
+        return (
+            name != letter
+            and not ctx.is_symbol(name)
+            and name not in ctx.indices
+            and _letter_family(name, rd) == families.get(letter)
+        )
+
+    out: list[tuple[str, str, str]] = []
+    if upper is not None:
+        m = _RANGE_BINDER_RE.match(binder)
+        if m is None or m.group(1) not in families:
+            return []
+        letter = m.group(1)
+        end = _RANGE_END_RE.match(upper)
+        if end is not None and other_index(end.group(1), letter):
+            if end.group(2) is None:
+                out.append((letter, r"\leq", end.group(1)))
+            elif end.group(2) == "-":
+                out.append((letter, "<", end.group(1)))
+        low = _RANGE_END_RE.match(m.group(2))
+        if low is not None and other_index(low.group(1), letter):
+            if low.group(2) is None:
+                out.append((letter, r"\geq", low.group(1)))
+            elif low.group(2) == "+":
+                out.append((letter, ">", low.group(1)))
+        return out
+    for clause in re.split(r"[,;:|]|\\mid(?![A-Za-z])|\\colon(?![A-Za-z])", binder):
+        m = _BINDER_RELATION_RE.match(clause)
+        if m is None or m.group(1) not in families:
+            continue
+        letter, rel, other = m.group(1), m.group(2), m.group(3)
+        if other_index(other, letter):
+            out.append((letter, _RELATION_SPELLED.get(rel, rel), other))
+    return out
 
 
 def _binder_clauses(
@@ -2329,8 +2411,9 @@ def _emit_mono(m: _Mono, ctx: RowContext, scope: dict[str, str] | None = None) -
     else:
         body = _sym_text(_derive(mag, params, dens, ctx))
     if m.sums:
-        binders = ", ".join(letter + r" \in " + _set_text(fam) for letter, fam in m.sums)
-        body = rf"\sum_{{{binders}}} {body}"
+        parts = [letter + r" \in " + _set_text(fam) for letter, fam in m.sums]
+        parts += [f"{letter} {rel} {other}" for letter, rel, other in m.where]
+        body = rf"\sum_{{{', '.join(parts)}}} {body}"
     return sign, body
 
 

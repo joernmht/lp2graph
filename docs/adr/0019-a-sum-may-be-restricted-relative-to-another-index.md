@@ -1,0 +1,70 @@
+# ADR-0019: A sum may be restricted relative to another index
+
+- **Status:** accepted (2026-12-06, Joern: "Obviously extend the grammar")
+- **Date:** 2026-12-06
+
+## Context
+
+A canonical `Term` with `operator="sum"` ranges over whole index families
+(`operator_over`). Models also sum up to, or from, the element a row is
+quantified over: the total of a quantity over all stations up to the station
+of the row, the load carried over all earlier periods. That is a running sum,
+and it is no sum over the family.
+
+The canonical model had no field for it. The structural row reader therefore
+took such a sum over the whole family and recorded the row as widened
+(ADR-0018). A widened row keeps the structure of its source and loosens the
+instance, and here it loosens every instance: each row then holds the total
+instead of its own partial sum.
+
+The corpus lab made the cost visible by solving one translated model on the
+worked examples its paper prints (lab ADR-0029). The model coded by hand gives
+the optimum the paper reports. The translated model, with its running sums
+taken over the family, gave a smaller one. On that corpus roughly thirty
+translated rows in a dozen papers hold a sum of this kind.
+
+## Decision
+
+1. **`Term.operator_where`**: a tuple of `SumRestriction(index, restriction,
+   other)`. `index` is a summed dummy as the term's bindings name it; `other`
+   is an index a quantifier of the row binds, or another dummy of the same
+   term; `restriction` is one of `ne_other`, `lt_other`, `le_other`,
+   `gt_other`, `ge_other`, the comparison relations a quantifier may carry.
+   Both sides are compared by their position in their index family. The field
+   is empty for a sum over whole families, and only a `sum` may carry it.
+2. **Canonical LaTeX**: the restriction is written in the binder, after the
+   memberships: `\sum_{q \in \mathcal{S}, q \leq s} D_{q}`. The spellings are
+   those of quantifier restrictions. A restriction on an index the binder does
+   not sum over, or relative to an index nothing binds, is refused by name.
+3. **One reading**: `lp2graph.core.scope.restrictions_hold` decides whether a
+   combination of loop values is a summand. The solver back-end and the ground
+   view both call it, next to `aggregation_loops` (ADR-0016).
+4. **Views**: the operator node of a restricted sum carries the restrictions
+   in its `data` (schema and hybrid view). Class, subtype, shape and edges are
+   those of any sum: the topology of templates does not change, as it does not
+   change for an offset `t - 1`.
+5. **Reader** (`rewrite-2026.12.1`): a range `q = 1 .. s`, `q = 1 .. s - 1`,
+   `q = t .. T`, `q = t + 1 .. T` and a binder relation `q \le s` are stated as
+   restricted sums when the other index is an index letter over the same
+   family as the summed letter. Anything else is taken over the whole family
+   and recorded as widened, as before: `s + 1` as an upper end, a numeric lower
+   end above the first element, an end over another family.
+6. **Schema version**: the field is optional and additive. The schema stays
+   `0.1.0` (ADR-0004 is not ratified, and the v0.1 schema is expected to grow);
+   `schema/canonical.schema.json` and the pydantic model change together. A
+   document that uses the field is not readable by lp2graph 0.5 and older.
+
+## Consequences
+
+- Two running sums of one variable in one row (`\sum_{q \le s} - \sum_{q < s}`)
+  are two terms. Taken over the family they were the same term, and the
+  widening guard refused the row.
+- A row with a running sum is still recorded as `row_widened` when it reads a
+  numeric range as the family (`q = 1 ..`); what it no longer does is change
+  the instance.
+- A window that depends on data (`\sum_{k = t - h}^{t}` with a parameter `h`)
+  is not covered: the restriction compares two indices, not an index with an
+  expression.
+- Consumers that only read `operator_over` see a restricted sum as a sum over
+  the family. Code that grounds or evaluates a term must call
+  `restrictions_hold`.

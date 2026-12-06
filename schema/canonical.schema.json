@@ -250,6 +250,21 @@
           "items": { "$ref": "#/$defs/identifier" },
           "default": [],
           "description": "Index families the operator aggregates over (e.g. sum_{t in T})."
+        },
+        "operator_where": {
+          "type": "array",
+          "default": [],
+          "description": "Restrictions on loops of a sum relative to another index (sum_{q in S, q <= s}: a running sum).",
+          "items": {
+            "type": "object",
+            "required": ["index", "restriction", "other"],
+            "additionalProperties": false,
+            "properties": {
+              "index": { "$ref": "#/$defs/identifier", "description": "The summed dummy, as the term's bindings name it." },
+              "restriction": { "enum": ["ne_other", "lt_other", "le_other", "gt_other", "ge_other"] },
+              "other": { "$ref": "#/$defs/identifier", "description": "A quantifier index of the row, or another dummy of the term." }
+            }
+          }
         }
       }
     },

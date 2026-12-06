@@ -75,6 +75,8 @@ def _render_term(t: Term) -> str:
         body = f"{t.ref}_{{{idx}}}"
     if t.operator == "sum":
         sub = ",".join(t.operator_over)
+        for r in t.operator_where:
+            sub += f",\\, {r.index} {_SUM_RELATION[r.restriction]} {r.other}"
         return rf"\sum_{{{sub}}} {coef}{body}"
     if t.operator == "max":
         return rf"\max\;{coef}{body}"
@@ -124,3 +126,13 @@ def _render_shape(shape: tuple[str, ...]) -> str:
 
 
 __all__ = ["to_latex"]
+
+
+#: How a restriction on a summed index is written.
+_SUM_RELATION = {
+    "ne_other": r"\neq",
+    "lt_other": "<",
+    "le_other": r"\leq",
+    "gt_other": ">",
+    "ge_other": r"\geq",
+}

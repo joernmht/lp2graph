@@ -12,7 +12,8 @@ Supported (the linear core that covers LP/MIP/MILP and big-M models):
 - quantified constraints with ``ne_other`` / ``<`` / ``<=`` / ``>`` /
   ``>=`` / ``ordered_pair`` restrictions and ``where``-clause filters;
 - terms with numeric or parameter coefficients, signs, index offsets
-  (``t-1``), and ``\\sum`` aggregation over index families;
+  (``t-1``), and ``\\sum`` aggregation over index families, also restricted
+  relative to another index (``\\sum_{q \\in S, q \\le s}``, a running sum);
 - parameter and literal terms as constants on either side;
 - objective with ``sum`` / ``weighted_sum`` combination;
 - ``abs`` terms, epigraph-lifted where the lifting is exact (see below);
@@ -51,7 +52,12 @@ from lp2graph.core.model import (
     Quantifier,
     Term,
 )
-from lp2graph.core.scope import AggregationError, aggregation_loops, binding_base
+from lp2graph.core.scope import (
+    AggregationError,
+    aggregation_loops,
+    binding_base,
+    restrictions_hold,
+)
 from lp2graph.solve.instance import Instance, lookup
 
 _DOMAIN = {
@@ -578,6 +584,11 @@ def _sum_scopes(ctx: _Ctx, t: Term, binding: dict[str, int]) -> Iterator[dict[st
         scope = dict(binding)
         for key, val in zip(keys, combo, strict=True):
             scope[key] = val
+        try:
+            if not restrictions_hold(t, scope):
+                continue  # a restricted sum: this combination is no summand
+        except AggregationError as exc:
+            raise UnsupportedModel(str(exc)) from exc
         yield scope
 
 

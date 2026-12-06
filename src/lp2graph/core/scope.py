@@ -26,7 +26,7 @@ referent does not vary with, which repeats the summand once per element
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from lp2graph.core.model import Term
@@ -142,6 +142,35 @@ def aggregation_loops(term: Term, bound: Collection[str]) -> tuple[Loop, ...]:
     return (*named, *(loop for loop in loops if loop.dummy is None))
 
 
+_RELATIONS = {
+    "ne_other": lambda a, b: a != b,
+    "lt_other": lambda a, b: a < b,
+    "le_other": lambda a, b: a <= b,
+    "gt_other": lambda a, b: a > b,
+    "ge_other": lambda a, b: a >= b,
+}
+
+
+def restrictions_hold(term: Term, scope: Mapping[str, int]) -> bool:
+    """Whether one combination of loop values is a summand of a restricted sum.
+
+    ``scope`` maps every index in reach (the quantifier indices of the row and
+    the dummies of the term) to its position in its family. A restriction
+    whose two sides are not both in reach cannot be decided, which is an
+    :class:`AggregationError`: the model names an index the row does not bind.
+    """
+    for r in term.operator_where:
+        if r.index not in scope or r.other not in scope:
+            missing = r.index if r.index not in scope else r.other
+            raise AggregationError(
+                f"term {term.ref!r}: sum restriction {r.index} {r.restriction} {r.other} "
+                f"names {missing!r}, which neither the row nor the sum binds"
+            )
+        if not _RELATIONS[r.restriction](scope[r.index], scope[r.other]):
+            return False
+    return True
+
+
 __all__ = [
     "AggregationError",
     "Loop",
@@ -149,4 +178,5 @@ __all__ = [
     "binder_loops",
     "binding_base",
     "free_dummies",
+    "restrictions_hold",
 ]

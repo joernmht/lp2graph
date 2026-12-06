@@ -39,7 +39,7 @@ from lp2graph.core.model import (
     Term,
     VariableTemplate,
 )
-from lp2graph.core.scope import aggregation_loops, binding_base
+from lp2graph.core.scope import aggregation_loops, binding_base, restrictions_hold
 
 
 def ground(
@@ -423,6 +423,8 @@ def _ground_sum_term(
     for combo in itertools.product(*[range(cards[loop.family]) for loop in loops]):
         scope = dict(quant_binding)
         scope.update(zip(keys, combo, strict=True))
+        if not restrictions_hold(term, scope):
+            continue  # a restricted sum: this combination is no summand
         values = _resolve_term(term, scope, cards, index_map)
         if values is not None:
             counts[values] = counts.get(values, 0) + 1

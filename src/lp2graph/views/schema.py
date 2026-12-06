@@ -202,7 +202,7 @@ def _emit_term_edge(
             subtype=term.operator,
             label=term.operator,
             shape=term.operator_over,
-            data={"position": position, "operator_over": list(term.operator_over)},
+            data=_operator_data(term, position),
         )
         g.add_edge(src_id, op_id, "operator_input", role=term.role, label=position)
         edge_role = term.role
@@ -276,3 +276,14 @@ def _emit_coefficient_edge(g: Graph, src_id: str, term: Term, position: str) -> 
 
 
 __all__ = ["schema"]
+
+
+def _operator_data(term: Term, position: object) -> dict[str, object]:
+    """Data of an operator node; a restricted sum also states its restrictions."""
+    data: dict[str, object] = {"position": position, "operator_over": list(term.operator_over)}
+    if term.operator_where:
+        data["operator_where"] = [
+            {"index": r.index, "restriction": r.restriction, "other": r.other}
+            for r in term.operator_where
+        ]
+    return data

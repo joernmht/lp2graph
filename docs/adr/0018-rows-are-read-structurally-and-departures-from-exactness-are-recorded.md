@@ -205,9 +205,16 @@ ratio parameter", "bind each index over its own family").
    set together are left for the parser to refuse. Found by solving a
    translated model against the worked example of its paper (lab ADR-0029).
 
+19. **A running sum is stated, not widened** (`rewrite-2026.12.1`, ADR-0019).
+   A sum whose range ends or starts at another index of the row
+   (`\sum_{q = 1}^{s}`, `\sum_{q = t + 1}^{T}`, `\sum_{q \le s}`) is written as
+   a restricted sum, `\sum_{q \in \mathcal{S}, q \leq s}`, when the other index
+   is an index letter over the same family. Before, it was taken over the
+   whole family: a widening that changed every instance.
+
 ## Consequences
 
-- Rule table `rewrite-2026.12.0` (55 rules; `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
+- Rule table `rewrite-2026.12.1` (55 rules; `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
   parse with their header rose from 9 % to 37 % with the lab's deterministic
   declarations (lab ADR-0026); the reader alone accounts for the first step,
   9 % to 18 %.

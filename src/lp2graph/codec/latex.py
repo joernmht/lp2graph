@@ -68,6 +68,7 @@ from lp2graph.core.model import (
     Parameter,
     Quantifier,
     QuantifierWhere,
+    SumRestriction,
     Term,
     VariableTemplate,
 )
@@ -245,6 +246,8 @@ def _emit_sum_sub(t: Term, bound: Collection[str]) -> str:
                 name += "p"
             taken.add(name)
         parts.append(rf"{name} \in {_set(loop.family)}")
+    for r in t.operator_where:
+        parts.append(f"{r.index} {_RESTR_OUT[r.restriction]} {r.other}")
     return ", ".join(parts)
 
 
@@ -831,6 +834,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
         return None
     operator = "none"
     operator_over: tuple[str, ...] = ()
+    operator_where: tuple[SumRestriction, ...] = ()
 
     pre, text = _take_numeric_prefactor(text)
     if pre is not None and not text:
@@ -842,9 +846,22 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
     if text.startswith(r"\sum_"):
         sub, rest = _take_braced(text[len(r"\sum_") :])
         operator = "sum"
+        sub, operator_where = _take_sum_restrictions(sub)
         pairs = _binder_pairs(sub, where="binder")
         operator_over = tuple(f for _, f in pairs)
-        env = {**env, **dict(pairs)}
+        summed = dict(pairs)
+        for r in operator_where:
+            if r.index not in summed:
+                raise ValueError(
+                    f"sum restriction on {r.index!r}, which the binder does not sum over "
+                    f"(binder: {sub.strip()!r})"
+                )
+            if r.other not in summed and r.other not in env:
+                raise ValueError(
+                    f"sum restriction {r.index} .. {r.other}: {r.other!r} is bound neither by "
+                    "a quantifier of the row nor by the binder"
+                )
+        env = {**env, **summed}
         text = rest.strip()
     elif text.startswith(r"\left|"):
         operator = "abs"
@@ -900,6 +917,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
             role=role,
             operator=operator,
             operator_over=operator_over,
+            operator_where=operator_where,
         )
 
     name, bindings = _parse_referent(text, sym)
@@ -934,6 +952,7 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
         role=role,
         operator=operator,
         operator_over=operator_over,
+        operator_where=operator_where,
     )
 
 
@@ -1215,6 +1234,37 @@ def _merge_shared_family_clauses(clauses: list[str]) -> list[str]:
         out.append(cl)
     out.extend(pending)
     return out
+
+
+def _take_sum_restrictions(sub: str) -> tuple[str, tuple[SumRestriction, ...]]:
+    r"""Split a ``\sum`` binder into its memberships and its restrictions.
+
+    ``q \in \mathcal{S}, q \leq s`` is the binder ``q \in \mathcal{S}`` with
+    the restriction ``q <= s``: a running sum. A restriction compares a summed
+    index with another index of the row or of the same sum; the order relation
+    of two quantifiers (``\prec``) is no restriction of a sum.
+    """
+    kept: list[str] = []
+    found: list[SumRestriction] = []
+    for clause in _split_top_commas(sub):
+        cl = clause.strip()
+        hit = None
+        for tok, restr in _RESTR_SPELLINGS:
+            if restr == "ordered_pair":
+                continue
+            m = re.match(rf"^({_INDEX_TOKEN})\s*{re.escape(tok)}\s*({_INDEX_TOKEN})$", cl)
+            if m:
+                hit = SumRestriction(
+                    index=_read_sym(m.group(1)),
+                    restriction=restr,
+                    other=_read_sym(m.group(2)),
+                )
+                break
+        if hit is None:
+            kept.append(clause)
+        else:
+            found.append(hit)
+    return ",".join(kept), tuple(found)
 
 
 def _binder_pairs(sub: str, *, where: str) -> list[tuple[str, str]]:

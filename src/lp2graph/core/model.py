@@ -127,6 +127,17 @@ class VariableTemplate(_Frozen):
 # ---------------------------------------------------------------------------
 
 
+def _binding_base(expr: str) -> str:
+    """The leading identifier of a binding expression (``t-1`` -> ``t``)."""
+    out: list[str] = []
+    for ch in expr.strip():
+        if ch.isalnum() or ch == "_":
+            out.append(ch)
+        else:
+            break
+    return "".join(out)
+
+
 QuantifierRestriction = Literal[
     "none", "ne_other", "lt_other", "le_other", "gt_other", "ge_other", "ordered_pair"
 ]
@@ -198,6 +209,32 @@ class Binding(_Frozen):
     modulo: Identifier | None = None
 
 
+#: Relations a summed index may be restricted by (the comparison relations a
+#: quantifier may carry; ``ordered_pair`` is a statement about two quantifiers).
+SumRelation = Literal["ne_other", "lt_other", "le_other", "gt_other", "ge_other"]
+
+
+class SumRestriction(_Frozen):
+    """A restriction on one loop of a ``sum`` term, relative to another index.
+
+    ``\\sum_{q \\in S, q \\le s} D_{q}`` under ``\\forall s \\in S`` is the running
+    sum up to the element of the row: ``index="q"``, ``restriction="le_other"``,
+    ``other="s"``. ``index`` is the dummy as the term's bindings name it;
+    ``other`` is an index a quantifier of the row binds, or another dummy of
+    the same term. Both are compared by their position in their index family.
+    """
+
+    index: Identifier
+    restriction: SumRelation
+    other: Identifier
+
+    @model_validator(mode="after")
+    def _check_distinct(self) -> SumRestriction:
+        if self.index == self.other:
+            raise ValueError(f"sum restriction compares {self.index!r} with itself")
+        return self
+
+
 TermRefKind = Literal["variable", "parameter", "literal"]
 TermRole = Literal["lhs", "rhs", "objective", "slack", "aux"]
 TermOperator = Literal["none", "sum", "max", "min", "abs", "indicator", "modulo"]
@@ -219,6 +256,9 @@ class Term(_Frozen):
     - ``role`` drives edge coloring in rendered graphs.
     - ``operator`` and ``operator_over`` capture aggregations like
       ``sum_{t in T}`` so they are visible in the schema view.
+    - ``operator_where`` restricts loops of a ``sum`` relative to another
+      index (``sum_{q in S, q <= s}``, a running sum); empty for a sum over
+      whole families.
 
     For constant terms, prefer the ``constant`` shorthand
     (``{"constant": 3599, "role": "rhs"}``); it is normalized at parse
@@ -233,6 +273,25 @@ class Term(_Frozen):
     role: TermRole
     operator: TermOperator = "none"
     operator_over: tuple[Identifier, ...] = ()
+    operator_where: tuple[SumRestriction, ...] = ()
+
+    @model_validator(mode="after")
+    def _check_operator_where(self) -> Term:
+        if not self.operator_where:
+            return self
+        if self.operator != "sum":
+            raise ValueError(
+                f"term {self.ref!r}: operator_where restricts the loops of a sum, "
+                f"but the operator is {self.operator!r}"
+            )
+        dummies = {_binding_base(b.expr) for b in self.bindings}
+        for r in self.operator_where:
+            if r.index not in dummies:
+                raise ValueError(
+                    f"term {self.ref!r}: sum restriction on {r.index!r}, which no binding "
+                    "of the term uses (a restricted loop must feed a slot of the referent)"
+                )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -423,6 +482,8 @@ __all__ = [
     "Quantifier",
     "QuantifierRestriction",
     "QuantifierWhere",
+    "SumRelation",
+    "SumRestriction",
     "Term",
     "TermOperator",
     "TermRefKind",

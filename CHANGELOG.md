@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **A sum may be restricted relative to another index** (ADR-0019). New
+  optional field `Term.operator_where`: `\sum_{q \in \mathcal{S}, q \leq s}
+  D_{q}` under `\forall s` is the running sum up to the element of the row.
+  Read and written by the canonical LaTeX codec, grounded by the solver
+  back-end and the ground view through one shared reading
+  (`core.scope.restrictions_hold`), carried in the data of the operator node,
+  described by `nl.describe`, and in `schema/canonical.schema.json`. The
+  schema version stays `0.1.0`; a document that uses the field needs this
+  version of the library.
+- **The reader states a running sum as a restricted sum** (`rewrite-2026.12.1`):
+  `\sum_{q = 1}^{s}`, `\sum_{q = 1}^{s - 1}`, `\sum_{q = t}^{T}`,
+  `\sum_{q = t + 1}^{T}` and `\sum_{q \le s}` with the other index over the same
+  family. Such a sum used to be taken over the whole family (a recorded
+  widening that loosened every instance), and two running sums of one
+  variable in one row were refused.
 - **A product set as one name** (`rewrite-2026.12.0`, ADR-0018 point 18). New
   M1b rule `glued_product`: an undeclared `\mathit` run that is exactly one
   declared scalar parameter followed by one declared variable is their product

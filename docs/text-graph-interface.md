@@ -85,7 +85,8 @@ index families with ordered/cyclic wrap; all four variable domains and
 bounds; quantified constraints with `ne_other`/`<`/`<=`/`>`/`>=`/
 `ordered_pair` restrictions and `where`-clause filters; terms with numeric
 or parameter coefficients, signs, index offsets (`t-1`), and `\sum`
-aggregation; parameter/literal constant terms; `sum`/`weighted_sum`
+aggregation, also restricted relative to another index (a running sum
+`\sum_{q \in S, q \le s}`, ADR-0019); parameter/literal constant terms; `sum`/`weighted_sum`
 objectives. Big-M and PESP modulo are plain linear constraints and are
 fully supported.
 

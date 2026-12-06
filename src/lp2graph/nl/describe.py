@@ -208,6 +208,19 @@ def _render_term(t: Term) -> str:
         body = f"{_num(t.coefficient)}·{body}"
     if t.operator == "sum":
         over = ", ".join(t.operator_over)
+        if t.operator_where:
+            words = {
+                "ne_other": "other than",
+                "lt_other": "before",
+                "le_other": "up to",
+                "gt_other": "after",
+                "ge_other": "from",
+            }
+            over += (
+                " ("
+                + ", ".join(f"{r.index} {words[r.restriction]} {r.other}" for r in t.operator_where)
+                + ")"
+            )
         return f"the total over {over} of {body}"
     if t.operator == "abs":
         return f"|{body}|"
