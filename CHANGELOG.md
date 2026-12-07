@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
 ### Fixed
 
 - **A sum whose letter the row names as well no longer reads as a factor**
