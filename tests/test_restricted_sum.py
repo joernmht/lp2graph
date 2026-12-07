@@ -401,26 +401,43 @@ def test_a_letter_summed_in_one_term_is_no_index_of_a_row_without_a_tail() -> No
     assert not any(t.operator_where for t in (*constraint.lhs, *constraint.rhs))
 
 
-def test_a_summed_letter_the_tail_names_as_well_keeps_its_sum_over_the_family() -> None:
-    # some papers list the summed letter among the quantifiers of the row; the
-    # canonical model has no shadowing, so that sum is not restricted
-    assert (
-        _read(
-            r"\sum_{q \in \mathcal{S}, q < s} D_{q} \leq \mathit{cap}_{s} "
-            r"\forall s \in \mathcal{S}, q \in \mathcal{S}"
-        )
-        == []
+def test_a_summed_letter_whose_range_the_tail_states_keeps_its_restriction() -> None:
+    # some papers list the summed letter among the quantifiers of the row to
+    # state its range; the letter is the sum's, the quantifier goes (issue 68)
+    doc = _doc(
+        _OBJ,
+        r"  & \sum_{q \in \mathcal{S}, q < s} D_{q} \leq \mathit{cap}_{s} "
+        r"\forall s \in \mathcal{S}, q \in \mathcal{S} \tag{run} \\",
+        header=_HEADER + _LETTERS,
     )
+    result = ingest_latex(doc, source="running.tex")
+    assert result.ok, result.failures
+    (constraint,) = result.formulation.constraints
+    assert [q.index for q in constraint.quantifiers] == ["s"]
+    (term,) = constraint.lhs
+    assert [(r.index, r.restriction, r.other) for r in term.operator_where] == [
+        ("q", "lt_other", "s")
+    ]
 
 
 def test_a_restriction_on_a_quantified_index_is_refused_by_validation() -> None:
+    from lp2graph.core.model import Quantifier
     from lp2graph.core.validate import ValidationError as SemanticError
     from lp2graph.core.validate import validate
 
+    # the codec refuses the spelling (a binder letter the row quantifies), so
+    # the model is built by hand: the running sum, with its letter quantified
+    f = from_canonical_latex(_doc(_OBJ, _RUN))
+    (run,) = f.constraints
+    shadowed = run.model_copy(
+        update={"quantifiers": (*run.quantifiers, Quantifier(index="q", over="S"))}
+    )
+    with pytest.raises(SemanticError) as refused:
+        validate(f.model_copy(update={"constraints": (shadowed,)}))
+    assert any("which the constraint quantifies" in e for e in refused.value.errors)
     row = (
         r"  & \sum_{q \in \mathcal{S}, q \leq s} D_{q} \le \mathit{cap}_{s} "
         r"\qquad \forall s \in \mathcal{S},\; \forall q \in \mathcal{S} \tag{run} \\"
     )
-    with pytest.raises(SemanticError) as refused:
-        validate(from_canonical_latex(_doc(_OBJ, row)))
-    assert any("which the constraint quantifies" in e for e in refused.value.errors)
+    with pytest.raises(ValueError, match="which the row quantifies as well"):
+        from_canonical_latex(_doc(_OBJ, row))

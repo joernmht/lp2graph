@@ -851,6 +851,16 @@ def _parse_term(text: str, sign: int, role: str, sym: _SymTab, env: dict[str, st
         pairs = _binder_pairs(sub, where="binder")
         operator_over = tuple(f for _, f in pairs)
         summed = dict(pairs)
+        shadowing = [letter for letter in summed if letter in env]
+        if shadowing:
+            # The model has no shadowing: a binding that carries the name of a
+            # quantified index is that index, so this sum would repeat one
+            # summand instead of running over the letter (issue 68).
+            raise ValueError(
+                f"sum binds {shadowing[0]!r}, which the row quantifies as well "
+                f"(binder: {sub.strip()!r}); name the summed index differently or "
+                "leave it out of the quantifiers"
+            )
         for r in operator_where:
             if r.index not in summed:
                 raise ValueError(

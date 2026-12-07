@@ -46,6 +46,7 @@ from lp2graph.mining.ingest.result import IngestionResult
 from lp2graph.mining.ingest.row_canon import (
     SCRIPT_LABELS,
     RowContext,
+    binder_has_condition,
     body_letter_families,
     canonicalize_row,
     derived_declaration,
@@ -217,6 +218,11 @@ _SUM_GROUP = re.compile(r"\\sum_\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\s*")
 
 def _sum_merge_repl(m: re.Match[str]) -> str:
     binders = [g.strip() for g in _SUM_GROUP.findall(m.group(0))]
+    if any(binder_has_condition(b) for b in binders[:-1]):
+        # "c \in C : a \in A_{c}" before another sum: joined by a comma, the
+        # next binder would read as part of that condition. The structural
+        # row rule reads nested sums as they stand.
+        return m.group(0)
     return r"\sum_{" + ", ".join(binders) + "} "
 
 

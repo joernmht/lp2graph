@@ -59,11 +59,14 @@ translated rows in a dozen papers hold a sum of this kind.
    sum; where the tail names no such index, the letter stays a letter of the
    sum and the restriction holds between the two letters. A candidate that
    fails is dropped, and the sum runs over the whole family: the widening
-   recorded before this decision. The same holds for a summed letter that
-   the tail of the row names as well: the canonical model has no shadowing
-   (a binding that carries the name of a quantified index is that index), so
-   a restriction on it would restrict no loop. Validation refuses such a
-   model by name.
+   recorded before this decision. A summed letter that the tail of the row
+   names as well is settled before its restriction (ADR-0018 point 20,
+   `rewrite-2026.12.2`): where the tail only states its range, the letter is
+   the sum's and the restriction stands; where it is the index of the row,
+   the sum does not run over it and the restriction goes with it. The
+   canonical model has no shadowing (a binding that carries the name of a
+   quantified index is that index), so validation refuses a restriction on a
+   quantified index by name.
 
 ## Consequences
 

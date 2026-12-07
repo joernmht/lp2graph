@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sum whose letter the row names as well no longer reads as a factor**
+  (issue 68, `rewrite-2026.12.2`, ADR-0018 point 20). The canonical model has
+  no shadowing, so `\sum_{q \in S} D_{q}` under `\forall q` was `|S|` times
+  `D_q`: accepted, and logged nowhere. The row reader now decides from the
+  binder what the sum runs over. Letters that a tuple names together form one
+  group, every other letter a group of its own. The index of the row inside a
+  group is not summed (`\sum_{i : (i, j) \in A}` and `\sum_{(i, j) \in A}`
+  under `\forall j` run over `i`); a tail that names every letter of a group
+  states their range, and a letter the row does not use elsewhere loses its
+  quantifier; a letter the row does use elsewhere keeps it, and the letter of
+  the sum gets a name of its own. A letter that only the condition of a binder
+  names (`k \in K : j \in N_{k}`) is no letter of the sum when the row binds
+  it or the summand does not use it.
+- Consecutive sums are not joined into one binder when a binder other than
+  the last states a condition (`sum_merge`); the reader reads them nested.
+- A chain in a binder (`\sum_{i \le j \le n}`) sums over the letter in the
+  middle; the first letter used to be bound.
+- A set-builder clause in a quantifier tail (`\{ j \in N \mid j \neq o \}`)
+  quantifies its letter; it used to be dropped as a condition.
+- A letter of a sum written after a factor and before the comma of the tail
+  (`q_{f, l} l, f \in F`) is a factor, not the first letter of the tail.
+
+### Changed
+
+- **The codec refuses a binder letter that the row quantifies**
+  (`\sum_{q \in S} D_{q} \le c \qquad \forall q \in S`). The emitter never
+  wrote that spelling; a hand-written document that uses it has to name the
+  summed index differently or leave it out of the quantifiers.
+
 ### Added
 
 - **A sum may be restricted relative to another index** (ADR-0019). New

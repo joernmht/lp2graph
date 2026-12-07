@@ -43,6 +43,7 @@ provenance shows which rows are exact and which were widened.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import lru_cache
@@ -52,6 +53,7 @@ __all__ = [
     "RowContext",
     "RowOutline",
     "SymbolUse",
+    "binder_has_condition",
     "canonicalize_row",
     "derived_declaration",
     "outline_row",
@@ -781,6 +783,11 @@ class _Mono:
     #: Restrictions of the sums relative to another index of the row:
     #: ``(letter, relation, other)`` for ``\\sum_{q \\in S, q \\leq s}``.
     where: tuple[tuple[str, str, str], ...] = ()
+    #: One entry per binder the term was summed under: the letters the binder
+    #: names as its own (``i`` in ``i : (i, j) \\in A``) and the letters only
+    #: its condition names (``j``). The row settles what each sum runs over
+    #: once its quantifiers are known (:func:`_settle_binders`).
+    groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -958,8 +965,12 @@ class _Reader:
                 rhs = self.factor()
                 if (prev_value or _is_index_value(rhs)) and not juxtaposed_group:
                     # "P_{u} t" may be the call P(t) with its brackets lost: an
-                    # index letter is read as a number only next to an operator
-                    raise _Refuse("index letter next to a symbol without an operator")
+                    # index letter is read as a number only next to an operator,
+                    # or next to a symbol that carries the letter already
+                    # ("q_{f, l} l": no argument is missing there)
+                    value, other = (acc, rhs) if prev_value else (rhs, acc)
+                    if not _carries(other, value[0].syms[0].subs[0]):
+                        raise _Refuse("index letter next to a symbol without an operator")
                 prev_value = _is_index_value(rhs)
                 acc = _mul(acc, rhs)
                 continue
@@ -1314,10 +1325,20 @@ class _Reader:
         self.widened = self.widened or widened
         where = _sum_restrictions(binder, upper, pairs, self)
         letters = [p[0] for p in pairs]
+        roles = _binder_groups(binder, letters) if upper is None else ((tuple(letters), ()),)
         out: list[_Mono] = []
         for m in body:
-            if any(letter in dict(m.sums) for letter in letters):
-                raise _Refuse("nested sums reuse a binder letter")
+            again = [letter for letter in letters if letter in dict(m.sums)]
+            if again:
+                # an inner binder may name a letter of this sum in its
+                # condition or in a tuple with letters of its own
+                # (\sum_{i} \sum_{j : (i, j) \in A}, \sum_{i} \sum_{(i, j) \in A}):
+                # it is this sum's letter there. Anything else rebinds a letter.
+                for letter in again:
+                    home = next(g for g in m.groups if letter in g[0] or letter in g[1])
+                    if letter in home[0] and all(x in again for x in home[0]):
+                        raise _Refuse("nested sums reuse a binder letter")
+                m = _drop_letters(m, again)
             src = " ".join(binder.split()) + ("^" + " ".join(upper.split()) if upper else "")
             out.append(
                 replace(
@@ -1325,6 +1346,7 @@ class _Reader:
                     sums=tuple(pairs) + m.sums,
                     origin=(src, *m.origin),
                     where=tuple(where) + m.where,
+                    groups=(*roles, *m.groups),
                 )
             )
         return out
@@ -1550,6 +1572,7 @@ def _mul(a: list[_Mono], b: list[_Mono]) -> list[_Mono]:
                     x.origin + y.origin,
                     x.pw or y.pw,
                     x.where + y.where,
+                    x.groups + y.groups,
                 )
             )
     return out
@@ -1653,6 +1676,11 @@ _RANGE_END_RE = re.compile(r"^\s*([A-Za-z]\w*)\s*(?:([+-])\s*1)?\s*$")
 _BINDER_RELATION_RE = re.compile(
     r"^\s*([A-Za-z]\w*)\s*(\\leq?|\\geq?|\\neq?|<|>)(?![A-Za-z])\s*([A-Za-z]\w*)\s*$"
 )
+#: ``i \\le j \\le n`` as one clause of a binder: the letter in the middle runs.
+_BINDER_CHAIN_RE = re.compile(
+    r"^\s*([A-Za-z]\w*)\s*(\\leq?|\\geq?|<|>)(?![A-Za-z])\s*([A-Za-z]\w*)\s*"
+    r"(\\leq?|\\geq?|<|>)(?![A-Za-z])\s*(.+?)\s*$"
+)
 _RELATION_SPELLED = {
     r"\le": r"\leq",
     r"\leq": r"\leq",
@@ -1662,6 +1690,118 @@ _RELATION_SPELLED = {
     r"\neq": r"\neq",
 }
 _RELATION_FLIPPED = {"<": ">", ">": "<", r"\leq": r"\geq", r"\geq": r"\leq", r"\neq": r"\neq"}
+
+
+_SUCH_THAT_CMDS: Final = frozenset({r"\mid", r"\colon", r"\vert"})
+
+
+def _such_that(toks: list[_Tok]) -> int | None:
+    r"""Position of the "such that" of a binder (``i : (i, j) \in A``,
+    ``k \mid j \in N_{k}``), or ``None``. A pair of bars is a cardinality."""
+    depths = _depths(toks)
+    top = [k for k, d in enumerate(depths) if d == 0]
+    plain = [k for k in top if toks[k].kind == "bar" and toks[k].val == "?"]
+    closing = [k for k in top if toks[k].kind == "bar" and toks[k].val == "R"]
+    for k in top:
+        t = toks[k]
+        if (t.kind == "op" and t.val == ":") or (t.kind == "cmd" and t.val in _SUCH_THAT_CMDS):
+            return k
+        if t.kind == "bar" and t.val == "L" and not any(c > k for c in closing):
+            return k  # \left| \right. : a bar that nothing closes
+        if t.kind == "bar" and t.val == "?" and len(plain) % 2 == 1:
+            return k
+    return None
+
+
+def binder_has_condition(binder: str) -> bool:
+    """Whether a sum binder states a condition after a "such that"."""
+    try:
+        return _such_that(_lex(binder)) is not None
+    except _Refuse:
+        return False
+
+
+def _binder_groups(
+    binder: str, letters: list[str]
+) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
+    r"""The letters a binder sums over, in groups, and the letters only its
+    condition names.
+
+    In ``i : (i, j) \in A`` and in ``k \in K : j \in N_{k}`` the sum runs
+    over the letter before the "such that"; what follows is a condition on
+    it, and a letter that only the condition names comes from outside the
+    sum. A binder without a "such that" names all its letters as its own.
+
+    Letters that a tuple names together form one group (``(i, j) \in A``, and
+    ``i, j : (i, j) \in A``): they are summed together or one of them is the
+    index of the row. Every other letter is a group of its own, as it would
+    be under a sum of its own: ``\sum_{k \in K, a \in A}`` is
+    ``\sum_{k \in K} \sum_{a \in A}``. Returns ``(summed letters, ())`` per
+    group, then ``((), condition letters)`` when there are any.
+    """
+    toks = _lex(binder)
+    cut = _such_that(toks)
+    subject = list(letters)
+    if cut is not None:
+        named: set[str] = set()
+        for cl in _split_clause_toks(toks[:cut]):
+            depths = _depths(cl)
+            at = next(
+                (
+                    k
+                    for k, t in enumerate(cl)
+                    if depths[k] == 0 and t.kind == "cmd" and t.val in (r"\in", r"\ni")
+                ),
+                None,
+            )
+            named.update(t.val for t in (cl if at is None else cl[:at]) if t.kind == "name")
+        subject = [x for x in letters if x in named] or list(letters)
+    group = {x: k for k, x in enumerate(subject)}
+
+    def tie(names: list[str]) -> None:
+        mine = [x for x in names if x in group]
+        for x in mine[1:]:
+            old, new = group[x], group[mine[0]]
+            for y, g in group.items():
+                if g == old:
+                    group[y] = new
+
+    for k, t in enumerate(toks):
+        if t.kind != "open":
+            continue
+        inner = toks[k + 1 : _group_end(toks, k)]
+        if not all(x.kind == "name" or (x.kind == "op" and x.val == ",") for x in inner):
+            continue
+        names = [x.val for x in inner if x.kind == "name"]
+        if k >= 2 and toks[k - 1].kind == "op" and toks[k - 1].val == "=":
+            names.append(toks[k - 2].val)  # a = (e, f): the name and its tuple
+        tie(names)
+    order: list[int] = []
+    for x in subject:
+        if group[x] not in order:
+            order.append(group[x])
+    out: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+        (tuple(x for x in subject if group[x] == g), ()) for g in order
+    ]
+    cond = tuple(x for x in letters if x not in group)
+    if cond:
+        out.append(((), cond))
+    return tuple(out)
+
+
+def _drop_letters(m: _Mono, letters: Collection[str]) -> _Mono:
+    """The term with ``letters`` taken out of its sums: they come from outside."""
+    gone = set(letters)
+    groups = tuple(
+        (tuple(x for x in subject if x not in gone), tuple(x for x in cond if x not in gone))
+        for subject, cond in m.groups
+    )
+    return replace(
+        m,
+        sums=tuple(p for p in m.sums if p[0] not in gone),
+        where=tuple(w for w in m.where if w[0] not in gone),
+        groups=tuple(g for g in groups if g[0] or g[1]),
+    )
 
 
 def _membership_letters(binder: str) -> set[str]:
@@ -1723,10 +1863,8 @@ def _sum_restrictions(
 
     def other_index(name: str, letter: str) -> bool:
         # a candidate: the row decides once all its letters are known
-        # (:func:`_settle_restrictions`). A summed letter that the tail of the
-        # row names as well is no dummy of its own in the canonical model,
-        # which has no shadowing: such a sum keeps its reading over the family.
-        return name != letter and not ctx.is_symbol(name) and letter not in rd.outer
+        # (:func:`_settle_binders`, then :func:`_settle_restrictions`)
+        return name != letter and not ctx.is_symbol(name)
 
     out: list[tuple[str, str, str]] = []
     if upper is not None:
@@ -1749,6 +1887,16 @@ def _sum_restrictions(
         return out
     members = _membership_letters(binder)
     for clause in re.split(r"[,;:|]|\\mid(?![A-Za-z])|\\colon(?![A-Za-z])", binder):
+        chain = _BINDER_CHAIN_RE.match(clause)
+        if chain is not None and chain.group(3) in families:
+            first, rel_first, running, rel_last, last = chain.groups()
+            rel_first = _RELATION_SPELLED.get(rel_first, rel_first)
+            rel_last = _RELATION_SPELLED.get(rel_last, rel_last)
+            if other_index(first, running):
+                out.append((running, _RELATION_FLIPPED[rel_first], first))
+            if re.fullmatch(r"[A-Za-z]\w*", last) and other_index(last, running):
+                out.append((running, rel_last, last))
+            continue
         m = _BINDER_RELATION_RE.match(clause)
         if m is None:
             continue
@@ -1822,7 +1970,10 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
             bind(letter, None, exact=True)
         pending.clear()
 
-    for cl in _split_clause_toks(toks):
+    clauses = _split_clause_toks(toks)
+    if tail:
+        clauses = [part for cl in clauses for part in _set_builder(cl)]
+    for cl in clauses:
         depths = _depths(cl)
         ins = [
             k
@@ -1989,6 +2140,20 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
         ):
             widened = True
             continue
+        # "i \leq j \leq n" in a binder: the letter in the middle runs
+        if not tail and len(rels) == 2 and rels[0] == 1 and rels[1] == 3 and len(cl) > 4:
+            running = cl[2]
+            if (
+                cl[0].kind == "name"
+                and running.kind == "name"
+                and (not ctx.is_symbol(running.val) or _homonym_letter(running.val, ctx))
+                and all(cl[k].val != "=" for k in rels)
+            ):
+                if any(t.kind == "name" and t.val in ctx.variables for t in cl):
+                    raise _Refuse("condition mentions a variable")
+                bind(running.val, None, exact=False)
+                widened = True
+                continue
         # a range or bound on a letter: i = 1, ..., n / i \ge 2 / i = 1
         if (
             cl[0].kind == "name"
@@ -2055,6 +2220,26 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
     return pairs, restrictions, widened
 
 
+def _set_builder(cl: list[_Tok]) -> list[list[_Tok]]:
+    r"""``\{ j \in N \mid j \neq o \}`` as a clause of a tail quantifies ``j``
+    over ``N`` under a condition: its inner clauses. Any other clause as it is."""
+    if len(cl) < 5 or cl[0].kind != "open" or cl[0].val != "{":
+        return [cl]
+    if _group_end(cl, 0) != len(cl) - 1:
+        return [cl]
+    inner = cl[1:-1]
+    cut = _such_that(inner)
+    if cut is None:
+        return [cl]
+    head = inner[:cut]
+    depths = _depths(head)
+    if not any(
+        d == 0 and t.kind == "cmd" and t.val == r"\in" for t, d in zip(head, depths, strict=True)
+    ):
+        return [cl]
+    return _split_clause_toks(inner)
+
+
 def _is_domain_statement(cl: list[_Tok], ctx: RowContext) -> bool:
     """``x_{i} \\ge 0`` / ``x \\in \\{0, 1\\}`` — a statement about one variable only."""
     if not cl or cl[0].kind != "name" or cl[0].val not in ctx.variables:
@@ -2083,6 +2268,7 @@ def _tail_start(toks: list[_Tok], ctx: RowContext) -> int:
     depths = _depths(toks)
     n = len(toks)
     cands = [n]
+    summed = _binder_names(toks)
     for k, t in enumerate(toks):
         if depths[k] != 0:
             continue
@@ -2133,15 +2319,44 @@ def _tail_start(toks: list[_Tok], ctx: RowContext) -> int:
                     j -= 2
                 cands.append(max(j, 0))
                 break
+            crossed = False
             while j >= 0 and toks[j].kind == "name":
                 if j >= 1 and toks[j - 1].kind == "op" and toks[j - 1].val == ",":
                     j -= 2
-                else:
+                    crossed = True
+                    continue
+                # "... q_{f, l} l, f \in F": a letter of a sum of the row,
+                # written after a factor and before the comma, is a factor of
+                # the summand (the value of the index); the tail starts behind it
+                factor = (
+                    crossed
+                    and j >= 1
+                    and toks[j].val in summed
+                    and not ctx.is_symbol(toks[j].val)
+                    and toks[j - 1].kind in ("rb", "close", "name", "num")
+                )
+                if not factor:
                     j -= 1
-                    break
+                break
             cands.append(j + 1)
             break
     return min(cands)
+
+
+def _binder_names(toks: list[_Tok]) -> set[str]:
+    """The names inside the binders of the row's sums (their letters among them)."""
+    out: set[str] = set()
+    for k, t in enumerate(toks):
+        if not (t.kind == "cmd" and t.val == r"\sum"):
+            continue
+        if k + 2 >= len(toks) or toks[k + 1].kind != "op" or toks[k + 1].val != "_":
+            continue
+        if toks[k + 2].kind == "lb":
+            end = _group_end(toks, k + 2)
+            out.update(x.val for x in toks[k + 3 : end] if x.kind == "name")
+        elif toks[k + 2].kind == "name":
+            out.add(toks[k + 2].val)
+    return out
 
 
 def _is_label(toks: list[_Tok]) -> bool:
@@ -2522,6 +2737,19 @@ def _emit_side(monos: list[_Mono], ctx: RowContext, scope: dict[str, str] | None
 _INDEX_VALUE: Final = "__index_value__"
 
 
+def _carries(monos: list[_Mono], letter: str) -> bool:
+    """Whether every term has a symbol with ``letter`` among its subscripts."""
+    return bool(monos) and all(
+        any(
+            letter in re.findall(_IDX_ATOM, piece)
+            for s in m.syms
+            if s.name != _INDEX_VALUE
+            for piece in s.subs
+        )
+        for m in monos
+    )
+
+
 def _is_index_value(monos: list[_Mono]) -> bool:
     return (
         len(monos) == 1
@@ -2745,6 +2973,168 @@ def _epigraph(
     return out, rows
 
 
+def _letters_used(m: _Mono) -> set[str]:
+    """The identifiers in the subscripts of a term's symbols."""
+    out: set[str] = set()
+    for sym in (*m.syms, *m.dens):
+        for piece in sym.subs:
+            out.update(re.findall(_IDX_ATOM, piece))
+    if m.pw is not None:
+        for branch in m.pw.branches:
+            for y in branch:
+                out |= _letters_used(y)
+    return out
+
+
+def _rename_letter(m: _Mono, old: str, new: str) -> _Mono:
+    """The term with the summed letter ``old`` written as ``new`` throughout."""
+    pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(old)}(?![A-Za-z0-9_])")
+
+    def sym(s: _Sym) -> _Sym:
+        return _Sym(s.name, tuple(pat.sub(new, piece) for piece in s.subs))
+
+    def swap(x: str) -> str:
+        return new if x == old else x
+
+    pw = m.pw
+    if pw is not None:
+        pw = replace(
+            pw,
+            branches=tuple(tuple(_rename_letter(y, old, new) for y in b) for b in pw.branches),
+        )
+    return replace(
+        m,
+        syms=tuple(sym(s) for s in m.syms),
+        dens=tuple(sym(s) for s in m.dens),
+        sums=tuple((swap(letter), fam) for letter, fam in m.sums),
+        where=tuple((swap(a), rel, swap(b)) for a, rel, b in m.where),
+        groups=tuple(
+            (tuple(swap(x) for x in subject), tuple(swap(x) for x in cond))
+            for subject, cond in m.groups
+        ),
+        pw=pw,
+    )
+
+
+_MOVABLE_RELATIONS: Final = frozenset({"<", ">", r"\leq", r"\geq", r"\neq"})
+
+
+def _settle_binders(
+    sides: list[list[_Mono]],
+    pairs: list[tuple[str, str]],
+    restrictions: list[str],
+    ctx: RowContext,
+    *,
+    tail: bool,
+    objective: bool = False,
+) -> tuple[list[list[_Mono]], list[tuple[str, str]], list[str], bool]:
+    r"""Decide what every sum of the row runs over, the sums first.
+
+    The canonical model has no shadowing: a summed letter that carries the
+    name of a quantified index *is* that index, and its sum then repeats one
+    summand (lp2graph issue 68). Printed rows reach that form in three ways,
+    and the binder says which:
+
+    - *The index of the row inside a binder.* ``\sum_{i : (i, j) \in A}``
+      and ``\sum_{(i, j) \in A}`` under ``\forall j``: the sum runs over the
+      letters the row does not bind, and ``j`` is the index of the row. This
+      holds within a group of letters that a tuple names together
+      (:func:`_binder_groups`); a plain letter is a group of its own. A
+      letter that only the condition of a binder names never belongs to the
+      sum when the row binds it or the summand does not use it.
+    - *The range of a summed letter in the tail.* ``\sum_{q < s} D_{q}``
+      under ``\forall s, q \in S``: every letter of the group is named by
+      the tail, so the sum has nothing else to run over. The letters are the
+      sum's; where the row does not use one outside its sums, the tail only
+      states its range and the quantifier goes.
+    - *A letter used twice.* Where the row does use such a letter outside
+      the sum (``\sum_{j} a_{i,j} \le y_{j}`` under ``\forall i, j``), the
+      sum's letter is another one and gets a name of its own.
+
+    A row without a tail binds its free letters implicitly; there only the
+    first reading applies. In an objective only a condition letter the
+    summand does not use is taken out. Returns the sides, the quantifier
+    pairs, the tail restrictions and whether the reading widened the row.
+    """
+    flat = [(si, mi) for si, side in enumerate(sides) for mi in range(len(side))]
+    out = [list(side) for side in sides]
+    free = {key: set(_free_letters(out[key[0]][key[1]], ctx)) for key in flat}
+    quantified = {letter for letter, _fam in pairs}
+    widened = False
+    dummies: dict[str, list[tuple[int, int]]] = {}
+    for key in flat:
+        m = out[key[0]][key[1]]
+        if not m.groups:
+            continue
+        if objective:
+            outer: set[str] = set()
+        elif tail:
+            outer = quantified
+        else:
+            outer = set().union(*(free[k] for k in flat if k != key))
+        used = _letters_used(m)
+        in_where = {x for a, _rel, b in m.where for x in (a, b)}
+        drop: list[str] = []
+        for subject, cond in m.groups:
+            for c in cond:
+                if c in outer or (c not in used and c not in in_where):
+                    drop.append(c)
+            if objective:
+                continue
+            hit = [x for x in subject if x in outer]
+            if not hit:
+                continue
+            if any(x not in outer for x in subject):
+                drop.extend(hit)  # the row's index inside the binder
+            elif tail:
+                for x in hit:
+                    dummies.setdefault(x, []).append(key)
+        if drop:
+            out[key[0]][key[1]] = _drop_letters(m, drop)
+            widened = True
+    if dummies:
+        monos = [out[si][mi] for si, mi in flat]
+        used_free = set().union(*(set(_free_letters(m, ctx)) for m in monos))
+        used_free |= {b for m in monos for _a, _rel, b in m.where}
+        taken = (
+            set(ctx.bound)
+            | quantified
+            | {letter for m in monos for letter, _fam in m.sums}
+            | set().union(*(_letters_used(m) for m in monos))
+        )
+        kept = list(restrictions)
+        for x in sorted(dummies):
+            mine = [
+                r
+                for r in kept
+                if not r.startswith("WHERE ") and x in (r.split(" ")[0], r.split(" ")[2])
+            ]
+            pinned = any(r.startswith("WHERE ") and r.split(" ", 2)[1] == x for r in kept)
+            movable = all(r.split(" ")[1] in _MOVABLE_RELATIONS for r in mine)
+            if x in used_free or pinned or not movable:
+                # the row uses its own letter of that name: the sum's is another
+                fresh = x + "p"
+                while fresh in taken or ctx.is_symbol(fresh):
+                    fresh += "p"
+                taken.add(fresh)
+                for si, mi in dummies[x]:
+                    out[si][mi] = _rename_letter(out[si][mi], x, fresh)
+                continue
+            # the tail stated the range of the summed letter; a restriction it
+            # states between that letter and an index of the row is the sum's
+            for r in mine:
+                a, rel, b = r.split(" ")
+                rel, other = (rel, b) if a == x else (_RELATION_FLIPPED[rel], a)
+                for si, mi in dummies[x]:
+                    m = out[si][mi]
+                    out[si][mi] = replace(m, where=(*m.where, (x, rel, other)))
+                kept.remove(r)
+            pairs = [p for p in pairs if p[0] != x]
+            widened = True
+        restrictions = kept
+    return out, pairs, restrictions, widened
+
+
 def _settle_restrictions(m: _Mono, scope: dict[str, str]) -> _Mono:
     """Keep the restrictions of a sum that the row can state exactly.
 
@@ -2899,7 +3289,10 @@ def _canonicalize(
         if widened and not widen:
             raise _Refuse("needs widening")
         monos, scoped = _objective_scope(monos, ctx)
-        if scoped:
+        [monos], _pairs, _kept, settled = _settle_binders(
+            [monos], [], [], ctx, tail=False, objective=True
+        )
+        if scoped or settled:
             widened = True
             if not widen:
                 raise _Refuse("needs widening")
@@ -2961,6 +3354,16 @@ def _canonicalize(
         if not widen:
             raise _Refuse("needs widening")
     restrictions = kept
+
+    # what every sum runs over, now that the quantifiers of the row are known
+    sides, pairs, restrictions, settled = _settle_binders(
+        sides, pairs, restrictions, ctx, tail=bool(pairs)
+    )
+    if settled:
+        widened = True
+        if not widen:
+            raise _Refuse("needs widening")
+    bound_letters = {p[0] for p in pairs}
 
     sides = _index_values(sides, pairs, rd)
     for monos in sides:

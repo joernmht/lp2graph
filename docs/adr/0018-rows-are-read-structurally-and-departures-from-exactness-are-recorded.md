@@ -212,9 +212,57 @@ ratio parameter", "bind each index over its own family").
    is an index letter over the same family. Before, it was taken over the
    whole family: a widening that changed every instance.
 
+20. **The binder says what a sum runs over** (`rewrite-2026.12.2`, issue 68).
+   The canonical model has no shadowing: a summed letter that carries the
+   name of a quantified index *is* that index, and its sum then repeats one
+   summand (`|S|` times `D_q`). Nothing refused such a row and nothing logged
+   it. A printed row that names a letter both in a binder and in its tail is
+   therefore read from the binder first, and the row settles each sum once
+   its quantifiers are known (`_settle_binders`):
+
+   - *Roles.* Before a "such that" (`:`, `\mid`, a bar that nothing closes)
+     a binder names the letters it sums over; after it stands a condition. A
+     letter that only the condition names is no letter of the sum when the
+     row binds it or the summand does not use it (`\sum_{k \in K : j \in
+     N_{k}}` under `\forall j` runs over `k`).
+   - *Groups.* Letters that a tuple names together form one group
+     (`(i, j) \in A`, and `i, j : (i, j) \in A`); every other letter is a
+     group of its own, as it would be under a sum of its own
+     (`\sum_{k \in K, a \in A}` is `\sum_{k \in K} \sum_{a \in A}`).
+   - *The index of the row inside a group.* Where a group holds a letter the
+     row does not bind, a letter of it that the row does bind is the index
+     of the row: `\sum_{(i, j) \in A}` under `\forall j` runs over `i`. A row
+     without a tail binds its free letters implicitly, and the same holds
+     for a letter it uses outside the sum.
+   - *The range of a summed letter.* Where the tail names every letter of a
+     group, the sum has nothing else to run over and the letters are its
+     own. A letter the row does not use outside its sums loses its
+     quantifier: the tail only stated its range. A restriction the tail
+     states between that letter and an index of the row moves into the sum
+     (ADR-0019).
+   - *A letter used twice.* A letter the row does use outside the sum keeps
+     its quantifier, and the letter of the sum gets a name of its own (`i`
+     becomes `ip`, or the next free name). This reading is exact; the others
+     are recorded as widening.
+
+   Further readings changed with it. Consecutive sums are no longer joined into
+   one binder (`sum_merge`) when a binder other than the last states a
+   condition: joined by a comma, the next binder read as part of that
+   condition. The reader reads such sums nested, and an inner condition may
+   name a letter of an outer sum. A chain in a binder (`i \le j \le n`) sums
+   over the letter in the middle, restricted relative to the outer one;
+   before, the first letter was bound. A set-builder clause in a tail
+   (`\{ j \in N \mid j \neq o \}`) quantifies its letter; before, it was
+   dropped as a condition and the letter stayed summed. A letter of a sum
+   that follows a factor directly and precedes the comma of the tail
+   (`q_{f, l} l, f \in F`) is a factor, the value of the index; an index
+   letter next to a symbol is read as a value when the symbol carries that
+   letter already. The codec refuses a binder letter that the row
+   quantifies, so the ambiguous spelling cannot come back.
+
 ## Consequences
 
-- Rule table `rewrite-2026.12.1` (55 rules; `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
+- Rule table `rewrite-2026.12.2` (55 rules; `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
   parse with their header rose from 9 % to 37 % with the lab's deterministic
   declarations (lab ADR-0026); the reader alone accounts for the first step,
   9 % to 18 %.
