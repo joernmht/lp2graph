@@ -973,12 +973,14 @@ def test_rows_without_quantifier_bind_free_letters_from_declared_shapes():
     assert {"implicit_quantifier", "forall_lone_letters"} <= fired
 
 
-def test_undecidable_free_letters_are_left_for_the_parser():
+def test_a_letter_with_two_slot_families_is_left_to_the_rule_for_free_letters():
     # k sits in x's second position (family K) and in c's first (family I):
-    # no quantifier is synthesized (the parser keeps the row with its free letters)
+    # the implicit quantifier declines the row. free_letter_bound takes it up
+    # (tests/test_free_letters.py): the objective binds k over K, which settles k.
     r = _shaped(r"  & x_{i, k} \le c_{k} \tag{bad} \\")
-    assert r.ok and _quants(r, "bad") == []
-    assert "implicit_quantifier" not in {rw.rule for rw in r.provenance.rewrites}
+    assert r.ok and _quants(r, "bad") == [("i", "I"), ("k", "K")]
+    fired = {rw.rule for rw in r.provenance.rewrites}
+    assert "implicit_quantifier" not in fired and "free_letter_bound" in fired
 
 
 def test_wrappers_bold_sets_text_symbols_and_set_algebra_are_normalized():

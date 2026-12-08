@@ -260,9 +260,68 @@ ratio parameter", "bind each index over its own family").
    letter already. The codec refuses a binder letter that the row
    quantifies, so the ambiguous spelling cannot come back.
 
+21. **A letter a row leaves free is bound over the family of its slots**
+    (`rewrite-2026.12.3`, `free_letter_bound`). A printed row may use an
+    index letter that neither its tail nor a sum binds: `d_{f, n, w} \le T
+    \forall f \in F, n \in N` says nothing about `w`. Such a row parses, and
+    its typed graph is intact, because every slot records its family. A model
+    grounded from it is not: the grounder cannot say which elements `w` stands
+    for and leaves the row out without a word, and inside a sum it sums over
+    the letter, which the print does not say. Before, only a row without any
+    tail got its quantifiers (`implicit_quantifier`), and only when every
+    free letter had one family. The new rule runs after it and takes the rest:
+    a tail that names some letters and not others, and a letter whose slots
+    declare two families.
+
+    - *What counts as a letter.* A name the header states as an index letter
+      (`%@ letter w over=W`) or a binder of the document binds. A name that
+      stands for one element is no letter: a declared parameter (`x_{i, n}`),
+      the name of a family (`a_{k, S + 1}`, the last station), a name known
+      only from index arithmetic (`d_{j, m + 1}`).
+    - *The family.* The one the slots of the row declare for the letter.
+      Where they declare two, the family the document itself states for the
+      letter decides if it is one of them. A letter that stays undecided
+      stays free.
+    - *A coefficient keeps a letter free.* The canonical model keeps no
+      indices on a coefficient: `c_{k} \cdot x_{w, i}` is read through the one
+      index of the row that ranges over the family of `k`. A letter that
+      would be a second index over the family of a subscripted coefficient
+      is not bound, because the row would no longer parse.
+    - *A letter a sum runs over stays with the sum.* The canonical model
+      stores the families of a binder and not its letters, and pairs each
+      family with the first free letter of that family in the summand
+      (ADR-0016). In `\sum_{g \in F} y_{h, n}` the sum therefore runs over
+      `h`. A quantifier for `h` would take the letter from the sum and leave
+      a factor, the class of point 20. The first version of the rule did
+      that in two rows of one paper; the lab's scan for such sums refused
+      the corpus.
+    - *No evidence for declarations.* The family comes from the declared
+      shapes, so the quantifier says nothing about them. A caller that
+      repairs declarations (`normalize_latex(redeclare=False)`) reads the
+      binders of the normalized rows as evidence for shapes, and gets the
+      row as printed. With the rule on in that mode, the lab's declaration
+      rules took the new quantifiers for statements of the papers and
+      moved families in a dozen symbol tables.
+    - *Recorded.* The print states no range for the letter, so the row is
+      stated for all elements where the paper may have meant some. Each
+      firing is a rewrite of its own with the row before and after, and a
+      caller counts it with the widenings.
+
+    The rule cannot tell an index from a label that carries the name of an
+    index letter (`t^{d}` for a departure time in a document that also sums
+    over depots `d`). The symbol table decides that before a row is read, and
+    a row misread there is completed in its misreading.
+
+    Two readings changed with it. A spaced label word (`m i n`: MathML spaces
+    the letters of a word) is a label even when `m`, `i` and `n` are index
+    letters of the document; before, it was split into three indices. The
+    implicit quantifier leaves a row with a tail of memberships (`x_{i, k}
+    \le u, i \in I`) to the new rule: its `\qquad \forall` after such a tail
+    turned the tail into algebra, and the row was lost.
+
 ## Consequences
 
-- Rule table `rewrite-2026.12.2` (55 rules; `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
+- Rule table `rewrite-2026.12.3` (56 rules; `2026.12.2` had 55, `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
   parse with their header rose from 9 % to 37 % with the lab's deterministic
   declarations (lab ADR-0026); the reader alone accounts for the first step,
   9 % to 18 %.

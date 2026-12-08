@@ -332,6 +332,10 @@ class DocContext:
     derived: dict[str, tuple[tuple[str, ...], str]] = field(default_factory=dict, compare=False)
     #: letter -> the single family the body binds it over (exact binders).
     letter_family: dict[str, str] = field(default_factory=dict, compare=False)
+    #: Letters the header states or a binder of the body binds. ``bound`` holds
+    #: more: a letter that only takes an offset in a script (``x_{m + 1}``) is
+    #: index arithmetic, and may still stand for one fixed element.
+    index_letters: frozenset[str] = frozenset()
     #: ``False``: symbols written against their declaration are left as written.
     redeclare: bool = True
 
@@ -374,7 +378,8 @@ class DocContext:
                     shapes[name] = tuple(f for f in sm.group(1).split(",") if f)
         # Index letters the header states (``%@ letter i over=I``) are bound in
         # every row, whether or not a binder in the body names them.
-        bound = set(letters) | bound_letters(body)
+        stated = set(letters) | binder_letters(body)
+        bound = stated | bound_letters(body)
         return cls(
             declared=frozenset(declared),
             shaped=frozenset(shaped),
@@ -386,6 +391,7 @@ class DocContext:
             has_header=bool(declared),
             derived=derived if derived is not None else {},
             letter_family={**letters, **body_letter_families(body)},
+            index_letters=frozenset(stated),
             redeclare=redeclare,
         )
 
@@ -403,10 +409,10 @@ class DocContext:
         )
 
 
-def bound_letters(body: str) -> set[str]:
-    r"""Every letter ``body`` binds: ``\in`` binders and quantifiers, tuple
-    binders ``(i, j) \in``, ``\forall i, j`` lists, big-operator ranges
-    ``\sum_{i = 1}^{n}``, and letters that take an offset inside a script."""
+def binder_letters(body: str) -> set[str]:
+    r"""Every letter a binder or a quantifier of ``body`` binds: ``\in``
+    binders and their lists, tuple binders ``(i, j) \in``, ``\forall i, j``
+    lists and big-operator ranges ``\sum_{i = 1}^{n}``."""
     bound: set[str] = set()
     for bm in _BOUND_IN_RE.finditer(body):
         bound.update(_plain_name(t) for t in _split_top_commas(bm.group(1)))
@@ -422,6 +428,13 @@ def bound_letters(body: str) -> set[str]:
     for bm in _BIGOP_SUB_RE.finditer(body):
         for rm in _RANGE_BINDER_RE.finditer(bm.group(1)):
             bound.add(_plain_name(rm.group(1)))
+    return bound
+
+
+def bound_letters(body: str) -> set[str]:
+    r"""Every letter ``body`` uses as an index: the letters its binders bind
+    (:func:`binder_letters`) and letters that take an offset inside a script."""
+    bound = binder_letters(body)
     # A letter that takes an offset inside a script (x^{t + 1}, d_{k - 1})
     # is index arithmetic: labels have no successor.
     for om in _OFFSET_SCRIPT_RE.finditer(body):
@@ -518,7 +531,8 @@ def _index_pieces(piece: str, ctx: DocContext) -> list[str] | None:
         return [f"{_plain_name(om.group(1))} {om.group(2)} {om.group(3)}"]
     if re.fullmatch(r"[A-Za-z](?:\s+[A-Za-z])+", q):
         letters = q.split()
-        if all(ch in ctx.bound for ch in letters):
+        # MathML spaces the letters of a word too: m i n is the label min
+        if "".join(letters).lower() not in SCRIPT_LABELS and all(ch in ctx.bound for ch in letters):
             return letters
     if (
         w is not None
@@ -795,12 +809,200 @@ def _implicit_quantifier_repl(m: re.Match[str], ctx: DocContext) -> str:
     body = m.group(2)
     if r"\forall" in body or r"\qquad" in body or r"\min" in m.group(1) or r"\max" in m.group(1):
         return m.group(0)
+    if _MEMBERSHIP_TAIL_RE.search(_TAIL_PUNCT_RE.sub("", body)):
+        # x_{i, k} \le u , i \in I: the row has a tail, written without \forall.
+        # A \qquad \forall after it would turn that tail into algebra; the rule
+        # for free letters completes such a tail in its own spelling.
+        return m.group(0)
     families = _bare_letter_families(body, ctx)
     if not families:
         return m.group(0)
     tail = ", ".join(rf"{letter} \in \mathcal{{{fam}}}" for letter, fam in families.items())
     return m.group(1) + body.rstrip() + r" \qquad \forall " + tail + m.group(3)
 
+
+def _row_binder_letters(row: str) -> set[str]:
+    r"""Every letter a binder or a quantifier of ``row`` binds, a range in its
+    tail included (``k = 1, \ldots, K``)."""
+    return binder_letters(row) | {_plain_name(b) for b in _ROW_BINDER_RE.findall(row)}
+
+
+def _free_letter_families(body: str, ctx: DocContext) -> dict[str, str]:
+    """Index letters the row leaves free, each with the family it is bound
+    over, in order of first use.
+
+    A letter is free when a slot of a declared symbol in the algebra names it
+    and no binder or quantifier of the row binds it. Only a letter the
+    document states as an index counts (the header names it, or a binder
+    binds it somewhere). A name that stands for one element is no letter:
+    the parameter ``n`` in ``x_{i, n}``, the number of stations ``S`` in
+    ``a_{k, S + 1}``, a station ``m`` known only from ``d_{j, m + 1}``. The
+    family is the one the slots of the row declare. Where they declare two,
+    the family the document binds the letter over decides if it is one of
+    them; a letter that stays undecided is left free.
+    """
+    start, tail = _row_algebra_span(body, 0)
+    algebra = body[start:tail] if tail > start else body
+    bound = _row_binder_letters(body)
+    slots: dict[str, list[str]] = {}
+    for sm in _SYMBOL_SUB_RE.finditer(algebra):
+        prefix = algebra[: sm.start()]
+        if prefix.count("{") != prefix.count("}"):
+            continue
+        shape = ctx.shapes.get(_plain_name(sm.group(1)))
+        if shape is None:
+            continue
+        for k, piece in enumerate(_script_pieces(sm.group(2))[: len(shape)]):
+            om = _OFFSET_RE.fullmatch(piece.strip())
+            letter = _plain_name(om.group(1) if om else piece.strip())
+            if (
+                not re.fullmatch(r"[A-Za-z]\w*", letter)
+                or letter not in ctx.index_letters
+                or letter in bound
+                or letter in ctx.params
+                or letter in ctx.variables
+            ):
+                continue
+            seen = slots.setdefault(letter, [])
+            if shape[k] not in seen:
+                seen.append(shape[k])
+    out: dict[str, str] = {}
+    for letter, families in slots.items():
+        if len(families) == 1:
+            out[letter] = families[0]
+        elif ctx.letter_family.get(letter) in families:
+            out[letter] = ctx.letter_family[letter]
+    # The canonical model keeps no indices on a coefficient: c_{k} \cdot x_{w, i}
+    # is read through the one index of the row that ranges over the family of
+    # k. A second index over that family would make the coefficient ambiguous
+    # and the row unreadable, so such a letter stays free.
+    crowded = _coefficient_families(algebra, ctx)
+    if crowded:
+        bound_over = body_letter_families(body.replace("\\_", "_"))
+        in_scope = [*bound_over.values(), *out.values()]
+        out = {x: f for x, f in out.items() if not (f in crowded and in_scope.count(f) > 1)}
+    # A sum whose own letter its summand does not use runs over the free letter
+    # of its family (see _letters_a_sum_takes): that letter belongs to the sum.
+    taken = _letters_a_sum_takes(algebra, bound, ctx)
+    return {x: f for x, f in out.items() if x not in taken}
+
+
+_TERM_END_RE = re.compile(r"\\(?:leqslant|geqslant|leq|geq|neq|le|ge|ne|qquad|forall)(?![A-Za-z])")
+
+
+def _term_end(algebra: str, pos: int) -> int:
+    """End of the term that starts at ``pos``: the next sign, comparator or
+    tail outside every brace and parenthesis."""
+    depth = 0
+    i = pos
+    while i < len(algebra):
+        ch = algebra[i]
+        if ch == "\\":
+            if algebra[i + 1 : i + 2] in ("{", "}"):
+                i += 2  # \{ and \} are delimiters, not groups
+                continue
+            if depth == 0 and _TERM_END_RE.match(algebra, i):
+                return i
+        elif ch in "{([":
+            depth += 1
+        elif ch in "})]":
+            depth -= 1
+        elif depth == 0 and ch in "+-=<>":
+            return i
+        i += 1
+    return len(algebra)
+
+
+def _script_pieces(script: str) -> list[str]:
+    """The index expressions of a subscript, glued single letters apart."""
+    pieces = _split_top_commas(script)
+    if len(pieces) == 1 and re.fullmatch(r"[A-Za-z](?:\s+[A-Za-z])+", pieces[0].strip()):
+        pieces = pieces[0].split()
+    return pieces
+
+
+def _letters_a_sum_takes(algebra: str, bound: set[str], ctx: DocContext) -> set[str]:
+    r"""Free letters that a sum of the row runs over although its binder names
+    another letter (``\sum_{g \in F} y_{h, n}``).
+
+    The canonical model stores the families of a binder and not its letters,
+    and pairs each family with the first free letter of that family in the
+    summand (:mod:`lp2graph.core.scope`). Such a sum runs over ``h``. A
+    quantifier for ``h`` would take the letter from it, and the sum would
+    repeat one summand."""
+    taken: set[str] = set()
+    for bm in _BIGOP_SUB_RE.finditer(algebra):
+        if not algebra.startswith(("\\sum", "\\prod"), bm.start()):
+            continue
+        summand = algebra[bm.end() : _term_end(algebra, bm.end())]
+        slots: list[tuple[str, str | None]] = []
+        for sm in _SYMBOL_SUB_RE.finditer(summand):
+            shape = ctx.shapes.get(_plain_name(sm.group(1)), ())
+            for k, piece in enumerate(_script_pieces(sm.group(2))):
+                om = _OFFSET_RE.fullmatch(piece.strip())
+                letter = _plain_name(om.group(1) if om else piece.strip())
+                slots.append((letter, shape[k] if k < len(shape) else None))
+        used = {x for x, _ in slots}
+        mine: set[str] = set()
+        for letter, family in body_letter_families(bm.group(1).replace("\\_", "_")).items():
+            if letter in used:
+                continue
+            pick = next(
+                (x for x, f in slots if f == family and x not in bound and x not in mine), None
+            )
+            if pick is not None:
+                mine.add(pick)
+        taken |= mine
+    return taken
+
+
+def _coefficient_families(algebra: str, ctx: DocContext) -> set[str]:
+    r"""Families in the shapes of the subscripted parameters ``algebra`` uses as
+    coefficients (``c_{k} \cdot x_{w, i}``)."""
+    out: set[str] = set()
+    for sm in _SYMBOL_SUB_RE.finditer(algebra):
+        name = _plain_name(sm.group(1))
+        if name in ctx.params and re.match(r"\s*\\cdot(?![A-Za-z])", algebra[sm.end() :]):
+            out.update(ctx.shapes.get(name, ()))
+    return out
+
+
+def _free_letter_bound_repl(m: re.Match[str], ctx: DocContext) -> str:
+    r"""A row that leaves an index letter free is stated for every element of
+    the letter's family: ``x_{i, j} \le y_{i} \forall i \in I`` binds ``j``
+    as well. The print gives no range for such a letter, so the quantifier is
+    a recorded reading, not a restatement.
+
+    The family comes from the declared shapes. A caller that audits or
+    repairs declarations (``redeclare=False``) reads binders as evidence for
+    those shapes, so the rule stays out of its way: a quantifier made from
+    the declarations is no evidence for them."""
+    if not ctx.has_header or not ctx.redeclare:
+        return m.group(0)
+    body = m.group(2)
+    families = _free_letter_families(body, ctx)
+    if not families:
+        return m.group(0)
+    stem = _TAIL_PUNCT_RE.sub("", body)
+    _, tail = _row_algebra_span(body, 0)
+    if tail < len(body):  # a tail after \forall or \qquad
+        added = "".join(rf",\; \forall {x} \in \mathcal{{{f}}}" for x, f in families.items())
+    elif _MEMBERSHIP_TAIL_RE.search(stem):  # a tail of memberships without \forall
+        added = "".join(rf", {x} \in \mathcal{{{f}}}" for x, f in families.items())
+    else:
+        added = r" \qquad \forall " + ", ".join(
+            rf"{x} \in \mathcal{{{f}}}" for x, f in families.items()
+        )
+    return m.group(1) + stem + added + m.group(3)
+
+
+#: Punctuation and spacing an author leaves at the end of a row.
+_TAIL_PUNCT_RE = re.compile(r"(?:\s|[,.;:]|\\[,;:!])+$")
+#: ``..., i \in I`` at the end of a row: the last clause of a membership tail.
+_MEMBERSHIP_TAIL_RE = re.compile(
+    r",\s*" + _TOK + r"(?:\s*,\s*" + _TOK + r")*\s*\\in\s*"
+    r"(?:\\mathcal\{[\w\\]+\}|\\mathit\{\w+\}|[A-Za-z_]\w*)$"
+)
 
 _ANY_ROW_RE = re.compile(
     r"^([ \t]*(?:\\(?:min|max)\\quad[ \t]*)?&)([^\n]*?)([ \t]*\\tag\{[^{}]*\}[ \t]*\\\\)[ \t]*$",
@@ -1582,6 +1784,19 @@ REWRITE_RULES: tuple[RewriteRule, ...] = (
         _ROW_RE,
         _implicit_quantifier_repl,
         "row without a quantifier gets \\forall over the declared families of its free letters",
+    ),
+    # What the rule above does not settle: a tail that names some letters and
+    # leaves others free, and a letter whose slots declare two families. Such
+    # a row parses, and a model built from it has no instance of the row at
+    # all, because nothing says which elements the free letter stands for.
+    # The letter is bound over the family of its slots; the print states no
+    # range for it, so the firing is recorded as a reading of its own.
+    _ctx_rule(
+        "free_letter_bound",
+        _ROW_RE,
+        _free_letter_bound_repl,
+        "index letter a row leaves free gets \\forall over the family of its slots "
+        "(recorded approximation)",
     ),
     # --- whitespace hygiene (last) ----------------------------------------
     _rule("collapse_ws", r"[ \t]{2,}", " ", "collapse runs of spaces/tabs"),

@@ -6,6 +6,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A letter a row leaves free is bound over the family of its slots**
+  (`free_letter_bound`, rule set `rewrite-2026.12.3`, ADR-0018 point 21).
+  `d_{f, n, w} \le T \forall f \in F, n \in N` says nothing about `w`. Such a
+  row parsed, and a model grounded from it had no instance of the row: the
+  grounder cannot say which elements the letter stands for and leaves the row
+  out without a word. The row is now stated for every element of the family
+  that the slots of the letter declare. A letter is a name the header states
+  as an index letter or a binder of the document binds; a declared parameter,
+  the name of a family and a name known only from index arithmetic stand for
+  one element and stay as they are. Where the slots declare two families, the
+  family the document states for the letter decides if it is one of them. A
+  letter that would be a second index over the family of a subscripted
+  coefficient stays free, because the model keeps no indices on a coefficient.
+  A letter that a sum runs over stays with the sum (`\sum_{g \in F} y_{h, n}`
+  runs over `h`: the model pairs a summed family with the free letter of that
+  family in the summand). The firing is recorded as a rewrite of its own: the
+  print states no range for the letter. With `redeclare=False` the rule is
+  off: a quantifier made from the declared shapes is no evidence for them.
+- `DocContext.index_letters`: the letters the header states or a binder
+  binds, without the letters known only from index arithmetic.
+
+### Fixed
+
+- A spaced label word (`h^{m i n}`, as MathML spaces the letters of a word) is
+  a label even when `m`, `i` and `n` are index letters of the document. It was
+  split into three indices.
+- `implicit_quantifier` leaves a row with a tail of memberships
+  (`x_{i, k} \le u, i \in I`) alone. Its `\qquad \forall` after such a tail
+  turned the tail into algebra, and the row was lost; `free_letter_bound`
+  completes the tail in its own spelling.
+
 ## [0.6.0] - 2026-12-07
 
 ### Fixed
