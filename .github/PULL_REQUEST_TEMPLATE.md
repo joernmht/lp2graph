@@ -11,11 +11,10 @@
 ## Test plan
 
 - [ ] `pytest` passes
-- [ ] `ruff check src tests` passes
-- [ ] `mypy src/lp2graph` passes
-- [ ] If schema changed: existing formulations still validate
-- [ ] If view derivation changed: snapshot tests updated and reviewed
-- [ ] Docs updated where relevant
+- [ ] `ruff check src tests tools` and `mypy src/lp2graph` pass
+- [ ] `tools/check_against_study.py` reports 0 mismatches
+- [ ] If a prompt, the record or a repair changed: `GRAPHER_PROMPT_VERSION` bumped,
+      the pinned fingerprint updated, CHANGELOG says why
 
 ## Notes
 

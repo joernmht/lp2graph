@@ -1,57 +1,99 @@
-"""lp2graph — typed-graph representation of LP, MIP, and MILP formulations.
+"""lp2graph: LP2Graph as the raiLPminer study (Paper 0) uses it.
 
-The public API is intentionally small. The canonical entry points are:
+A language model fills a fixed record of a generated optimization model (variables,
+objective functions, constraints, and which variables each equation contains); the
+record is a bipartite variable-equation graph, and deterministic checks decide from
+it whether the answer states a usable MILP. A notation gate keeps prose away from
+the parser.
 
-    from lp2graph import load, validate
-    from lp2graph import views, metrics, render, export
+    >>> from lp2graph import GrapherSpec, OpenAICompatibleClient, graph_text
+    >>> client = OpenAICompatibleClient("https://example.org/v1", api_key)  # doctest: +SKIP
+    >>> rec = graph_text(answer, GrapherSpec("google/gemma-4-26B-A4B-it"), client)  # doctest: +SKIP
+    >>> rec.stage, rec.level  # doctest: +SKIP
+    ('usable', 'as_written')
 
-See ``docs/data-model.md`` for the schema and ``docs/views.md`` for the
-view derivations.
+This library was the home of a different, later method up to version 0.6: the
+deterministic typed-graph representation of Paper 1, now ``mp2graph``
+(https://github.com/joernmht/mp2graph).
 """
 
 from __future__ import annotations
 
-from lp2graph.codec import (
-    canonical_normal_form,
-    from_canonical_latex,
-    to_canonical_latex,
+from lp2graph.checks import (
+    CLASSES,
+    STAGES,
+    GraphRecord,
+    Level,
+    assess,
+    classify,
+    graph_reply,
+    graph_text,
+    level,
+    stage,
 )
-from lp2graph.core.loader import load, loads
-from lp2graph.core.model import (
-    Binding,
-    ConstraintTemplate,
-    Formulation,
-    Index,
-    Objective,
-    Parameter,
-    Quantifier,
-    Term,
-    VariableTemplate,
+from lp2graph.client import Completer, EndpointError, OpenAICompatibleClient
+from lp2graph.metrics import (
+    CoreMetrics,
+    GraphMetrics,
+    build_graph,
+    core_metrics,
+    core_model,
+    graph_metrics,
 )
-from lp2graph.core.validate import ValidationError, validate
-from lp2graph.nl import describe
-from lp2graph.schema import canonical_schema, canonical_schema_path
+from lp2graph.notation import OPERATOR_GROUPS, NotationResult, notation
+from lp2graph.parser import (
+    GRAPHER_PROMPT_VERSION,
+    MODEL_SCHEMA,
+    Constraint,
+    Equation,
+    GrapherSpec,
+    GraphingResult,
+    Model,
+    ObjectiveFunction,
+    Variable,
+    graph_answer,
+    grapher_body,
+    grapher_fingerprint,
+    parse_reply,
+)
+
+__version__ = "0.7.0"
 
 __all__ = [
-    "Binding",
-    "ConstraintTemplate",
-    "Formulation",
-    "Index",
-    "Objective",
-    "Parameter",
-    "Quantifier",
-    "Term",
-    "ValidationError",
-    "VariableTemplate",
-    "canonical_normal_form",
-    "canonical_schema",
-    "canonical_schema_path",
-    "describe",
-    "from_canonical_latex",
-    "load",
-    "loads",
-    "to_canonical_latex",
-    "validate",
+    "CLASSES",
+    "GRAPHER_PROMPT_VERSION",
+    "MODEL_SCHEMA",
+    "OPERATOR_GROUPS",
+    "STAGES",
+    "Completer",
+    "Constraint",
+    "CoreMetrics",
+    "EndpointError",
+    "Equation",
+    "GraphMetrics",
+    "GraphRecord",
+    "GrapherSpec",
+    "GraphingResult",
+    "Level",
+    "Model",
+    "NotationResult",
+    "ObjectiveFunction",
+    "OpenAICompatibleClient",
+    "Variable",
+    "__version__",
+    "assess",
+    "build_graph",
+    "classify",
+    "core_metrics",
+    "core_model",
+    "graph_answer",
+    "graph_metrics",
+    "graph_reply",
+    "graph_text",
+    "grapher_body",
+    "grapher_fingerprint",
+    "level",
+    "notation",
+    "parse_reply",
+    "stage",
 ]
-
-__version__ = "0.6.1"

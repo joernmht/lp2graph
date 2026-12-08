@@ -1,151 +1,84 @@
 # lp2graph
 
 [![ci](https://github.com/joernmht/lp2graph/actions/workflows/ci.yml/badge.svg)](https://github.com/joernmht/lp2graph/actions/workflows/ci.yml)
-[![docs](https://github.com/joernmht/lp2graph/actions/workflows/docs.yml/badge.svg)](https://github.com/joernmht/lp2graph/actions/workflows/docs.yml)
 [![PyPI](https://img.shields.io/pypi/v/lp2graph.svg)](https://pypi.org/project/lp2graph/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**Typed-graph representation of LP, MIP, and MILP formulations.**
+**LP2Graph as the raiLPminer study uses it.** A language model reads a generated
+answer and fills a fixed record of the optimization model it states: the decision
+variables, the objective functions, the constraints, and which variables each
+equation contains. The record is a bipartite variable-equation graph. Deterministic
+checks on that graph decide whether the answer states a usable MILP, before any
+solver or expert sees it. A notation gate keeps prose away from the parser.
 
-`lp2graph` is a focused library for representing optimization problems as
-typed graphs and deriving multiple views of them — schema, hybrid, and
-ground — from a single canonical data model. It ships:
-
-- A version-stable JSON schema for formulations.
-- Three view derivations that turn a formulation into a typed graph.
-- Structural metrics computed deterministically over the model and views.
-- SVG renderers and a static interactive viewer.
-- Export adapters to PyG, DGL, NetworkX, LaTeX, and Pyomo.
-
-The core has no solver dependency. Pyomo, JuMP, and friends are optional
-extras.
-
-## Install
+This is the method of *raiLPminer: A study on drafting railway rescheduling MILPs
+with open-weight LLMs* (Maurischat and Bešinović, "Paper 0"). The study's harness,
+run records and analysis are in
+[raiLPminerStudy](https://github.com/joernmht/raiLPminerStudy); this library is the
+graphing step on its own, so that it can be used on any answer.
 
 ```bash
-pip install lp2graph                       # core only
-pip install "lp2graph[networkx]"           # NetworkX export
-pip install "lp2graph[pyg]"                # PyG export
-pip install "lp2graph[all]"                # everything
-```
-
-## 60-second tour
-
-```python
-from lp2graph import load
-from lp2graph.views import schema, hybrid, ground
-from lp2graph.metrics.structural import structural_summary
-from lp2graph.metrics.flags import presence_flags
-from lp2graph.render.svg import render_svg
-
-f = load("formulations/constraints/mip_2_1_big_m.json")
-
-# Three views from one canonical model.
-g_schema  = schema(f)                       # templates and indices
-g_hybrid  = hybrid(f)                       # + offset-labeled edges
-g_ground  = ground(f, {"I": 4})             # + degeneracy filters
-
-# Metrics, deterministic.
-print(structural_summary(g_schema)["graph_diameter"].value)
-print(presence_flags(f)["has_big_m"].value)
-
-# Render with the deliberate visual identity.
-open("graph.svg", "w").write(render_svg(g_hybrid, title=f.name))
-```
-
-Or from the command line:
-
-```bash
-lp2graph validate formulations/constraints/lp_1_1_fixed_sequence.json
-lp2graph render   formulations/constraints/mip_2_1_big_m.json --view hybrid --output mip_2_1.svg
-lp2graph metrics  formulations/constraints/mip_2_4_time_indexed.json
-lp2graph export   formulations/constraints/mip_2_8_pesp.json --format latex
-```
-
-## Text ⇄ graph, and solving (deterministic, no LLM)
-
-Beyond the views, lp2graph offers a **bidirectional, deterministic**
-interface between a formulation's *text* and its *graph*, plus a real
-solver back-end:
-
-```bash
-# graph -> paper-style LaTeX (\mathcal sets, \sum, \forall, big-M) and back
-lp2graph latex   formulations/constraints/pesp_solvable.json --output pesp.tex
-lp2graph parse   pesp.tex                         # LaTeX -> canonical JSON
-
-# ground with instance data and solve the MILP (CBC / HiGHS / Gurobi)
-lp2graph solve   formulations/constraints/assignment.json \
-                 --instance corpus/validation/codec_pipeline/instances/assignment_4x4.json
-
-# graph -> natural-language problem description (+ data tables)
-lp2graph describe formulations/constraints/pesp_solvable.json --instance ...
+pip install lp2graph
 ```
 
 ```python
-from lp2graph import load, to_canonical_latex, from_canonical_latex, describe
-from lp2graph.solve import Instance, solve
+from lp2graph import GrapherSpec, OpenAICompatibleClient, graph_text
 
-f = load("formulations/constraints/assignment.json")
-g = from_canonical_latex(to_canonical_latex(f))   # text round-trips the graph
-print(solve(g, Instance(cardinalities={"W": 4, "J": 4},
-                        parameters={"c": [[9, 2, 7, 8], ...]})).objective)
+client = OpenAICompatibleClient("https://your-endpoint/v1", api_key)
+parser = GrapherSpec("google/gemma-4-26B-A4B-it", mode="template")  # the study's parser
+rec = graph_text(answer, parser, client)
+
+rec.stage            # first check the answer fails, or "usable"
+rec.level            # "as_written", "with_warning" or "not_usable"
+rec.metrics          # size, edges, completeness, coherence, linearity, integrality, diameter
+rec.core             # the coherent core: the objective's connected component
+rec.acceptance_2025  # the 2025 pilot's acceptance class
 ```
 
-The codec is a tested fixed point and the solvable content round-trips
-exactly; an [end-to-end suite](corpus/validation/codec_pipeline/) confirms
-the JSON→LaTeX→parse→ground→solve loop reproduces independently-known
-optima across CBC/HiGHS/Gurobi. See
-[`docs/text-graph-interface.md`](docs/text-graph-interface.md).
+Offline, with a parser reply you already have: `graph_reply(answer, reply)`. On the
+command line: `lp2graph gate answer.txt`, `lp2graph check answer.txt reply.json`,
+`lp2graph parse answer.txt --base-url ... --model ...`, `lp2graph schema`,
+`lp2graph fingerprint`.
 
-## What goes in, what comes out
+## What it does
 
-A **formulation** is a JSON document validated against
-[`schema/canonical.schema.json`](schema/canonical.schema.json). It declares
-*index families* (e.g. `I`, `T`), *parameters*, *variable templates*,
-*constraint templates* with quantifiers and bindings, and an optional
-*objective* with first-class terms.
+1. **Notation gate.** An answer passes when it contains at least three of five
+   operator groups that written MILPs use (`<=`, `>=`, summation, universal
+   quantification, "subject to"). An answer that fails it is "no formulation" and is
+   never sent to the parser.
+2. **Parser.** One request to a language model at temperature 0 with a fixed prompt
+   and the record as a JSON schema or template. The reply is validated with pydantic;
+   a few deterministic repairs (a code fence, an unescaped LaTeX backslash, a label
+   copied as a number) are logged and change no node or edge.
+3. **Graph and checks.** Seven checks in a fixed order: not empty; gate passed and
+   formulation reported; valid record; exactly one objective; a coherent core with a
+   variable and a constraint; every equation of the core linear; at least one binary
+   or integer variable. A usable MILP whose core cut a constraint is *usable with a
+   warning*: a detached block usually means the answer misses a link.
 
-`load()`/`loads()` enforce that schema on every document before the typed
-model sees it, so a file that violates the published contract is refused with
-spec-grounded messages naming the source. The schema ships inside the package;
-read it with the accessor rather than by path, since its location differs
-between a wheel and a source checkout:
+[docs/approach.md](docs/approach.md) defines every field, metric and check, and how
+the parser was validated. [docs/history.md](docs/history.md) explains how this
+version relates to the 2025 pilot and to the earlier contents of this repository.
 
-```python
-import lp2graph
-schema = lp2graph.canonical_schema()        # parsed dict, cached
-path = lp2graph.canonical_schema_path()     # on-disk location
-```
+## Reproducibility
 
-The **schema view** exposes templates and indices — the topology of the
-problem. The **hybrid view** adds per-term offset, sign, and modulo
-labels. The **ground view** materializes every instance at given index
-cardinalities and applies degeneracy filters.
+The prompts, the schema and the repairs are those of the study (prompt version
+2026.10.5); `lp2graph fingerprint` prints their hashes, and a test pins them.
+[`tools/check_against_study.py`](tools/check_against_study.py) replays every stored
+record of the study through this library: on the 1,200 graphed answers of
+`studies/paper0_2026` it builds the same 1,200 requests and computes the same
+records, metrics, coherent cores, stages and 2025 classes (839 usable MILPs, 81 of
+them with a warning).
 
-See [`docs/data-model.md`](docs/data-model.md) and
-[`docs/views.md`](docs/views.md) for the long form.
+## Not this library: MP2Graph
 
-## Status
-
-v0.1 is an alpha. The schema and the canonical model are stable for a
-representative cross-section of formulations; the catalog is in active
-expansion. Tracked open questions live as `open-question` issues so they
-are visible.
-
-## Documentation
-
-- [Data model](docs/data-model.md)
-- [Views](docs/views.md)
-- [Metrics](docs/metrics.md)
-- [Add a formulation](docs/add-a-formulation.md)
-- [Design context](docs/design-context.md) (the seed document)
-- [Extraction report](docs/extraction-report.md) (provenance from the source repo)
-- ADRs in [`docs/adr/`](docs/adr/)
-
-## Contributing
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). Bugs, new formulations, design
-decisions, and good-first-issues all have dedicated templates.
+Up to version 0.6, the `lp2graph` package was a different method: a deterministic
+typed-graph representation of LP, MIP and MILP formulations with a LaTeX codec and
+mining extensions, built for *Optimization Mining and Genealogy with MP2Graph*
+(Paper 1). It moved, with its history, to
+[**mp2graph**](https://github.com/joernmht/mp2graph) (`pip install mp2graph`).
+Code that imports `lp2graph.core`, `lp2graph.codec` or `lp2graph.mining` needs
+`mp2graph`, or `lp2graph<0.7`.
 
 ## AI disclaimer
 
@@ -155,6 +88,6 @@ reviewed by the author, who takes full responsibility for the content.
 
 ## License
 
-Apache 2.0. Portions adapted from
-[`joernmht/raiLPminerExperimentation`](https://github.com/joernmht/raiLPminerExperimentation)
-under MIT — see [`docs/extraction-report.md`](docs/extraction-report.md).
+Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). `legacy/` holds the
+first-pass copy of the 2025 pilot code (MIT), kept for provenance and not part of
+the package.

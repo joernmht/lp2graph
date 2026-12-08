@@ -1,5 +1,10 @@
 # Extraction Report
 
+> **Historical record** (2026-05-03) of how the first version of this repository was
+> bootstrapped from raiLPminerExperimentation. The library it describes is now
+> [mp2graph](https://github.com/joernmht/mp2graph); what stays relevant here is the
+> disposition of `legacy/extracted_flat/`, the copy of the 2025 pilot code.
+
 > **Status:** complete. Bootstrap inspection performed 2026-05-03.
 > Source: [`joernmht/raiLPminerExperimentation`][src] @ `main` (MIT license).
 >

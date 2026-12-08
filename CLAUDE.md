@@ -1,121 +1,58 @@
-# CLAUDE.md — lp2graph
+# CLAUDE.md: lp2graph
 
-Guidance for Claude Code working in this repository. These instructions
-override default behavior; follow them exactly.
+Guidance for Claude Code working in this repository.
 
 ## What this is
 
-`lp2graph` is a typed-graph representation of LP/MIP/MILP formulations. The
-**canonical pydantic `Formulation`** (`src/lp2graph/core/model.py`) is the
-*single source of truth*. Everything else is derived on demand from it:
+`lp2graph` is **LP2Graph as the raiLPminer study (Paper 0) uses it**: a language model
+fills a fixed record of a generated optimization model; the record is a bipartite
+variable-equation graph; a notation gate and seven deterministic checks decide
+whether the answer states a usable MILP. Read `docs/approach.md` (the method) and
+`docs/history.md` (pilot 2025, rerun 2026, and why versions 0.1 to 0.6 of this package
+were a different library, now `mp2graph`).
 
 ```
-Formulation (core/model.py, mirrors schema/canonical.schema.json)
-  → typed Graph (core/graph.py)         insertion-order deterministic multigraph
-  → views/        schema · hybrid · ground
-  → metrics/      flags · structural · classification
-  → codec/        deterministic LaTeX ⇄ model (no LLM)
-  → solve/        grounding + pulp/HiGHS back-end
-  → export/       networkx · pyg · dgl · pyomo_stub
-  → render/ · nl/
-  → mining/       LP-mining extensions M1–M6 (see below)
+notation.py   gate: 3 of 5 operator groups, before any request
+parser.py     record classes + JSON schema, prompts, request body, reply repairs
+client.py     Completer protocol + stdlib OpenAI-compatible client
+metrics.py    graph metrics, coherent core
+checks.py     seven checks (stage), levels, 2025 acceptance (classify), graph_text/graph_reply
+instrument.py 54 parser validation cases with known structure
+cli.py        lp2graph gate | parse | check | schema | fingerprint
 ```
 
-**Determinism is a hard requirement.** Models are frozen / `extra="forbid"`;
-the internal graph preserves insertion order; snapshot tests assert identical
-output across runs. Never introduce nondeterminism (`set` iteration order in
-output, `dict` ordering assumptions on unsorted data, `Math.random`/`Date`,
-unseeded RNG). Sort before emitting; seed every RNG.
+## Hard rules
 
-## Running tests / lint / types in THIS environment
+- **Do not change what the method computes** without a reason the study's records
+  support. The source of truth is raiLPminerStudy (`~/raiLPminerStudy`, `genstudy/`);
+  `tools/check_against_study.py` must report 0 mismatches over its stored records, and
+  `tests/test_checks_and_cli.py` pins the prompt and schema hashes.
+- The record classes (`Variable`, `Equation`, `ObjectiveFunction`, `Constraint`,
+  `Model`) carry **no docstrings**: pydantic would put them into the JSON schema.
+- This is not MP2Graph. Paper 1's deterministic library lives in `~/mp2graph`
+  (github.com/joernmht/mp2graph); never add its code here.
+- Releases (tags, PyPI) need Joern's go. `legacy/` is provenance only: never import it.
 
-The package is **not** pip-installed here (PEP 668 / externally-managed
-Python), so `pip install -e .` fails and bare `pytest` errors with
-`ModuleNotFoundError: lp2graph`. **Always prefix with `PYTHONPATH=src`:**
+## Running tests / lint / types here
+
+Not pip-installed in this environment; prefix with `PYTHONPATH=src`:
 
 ```bash
-PYTHONPATH=src python3 -m pytest -q                 # full suite
-PYTHONPATH=src python3 -m pytest tests/mining -q     # one area
-PYTHONPATH=src python3 -m ruff check src tests       # lint (line-length 100)
-PYTHONPATH=src python3 -m ruff format src tests       # format (a pre-commit hook)
-PYTHONPATH=src python3 -m mypy                        # mypy --strict, config targets src/lp2graph
+PYTHONPATH=src python3 -m pytest -q
+PYTHONPATH=src python3 -m ruff check src tests tools && PYTHONPATH=src python3 -m ruff format --check src tests tools
+PYTHONPATH=src python3 -m mypy
+PYTHONPATH=src:$HOME/raiLPminerStudy python3 tools/check_against_study.py ~/raiLPminerStudy/studies/paper0_2026/study.toml
 ```
 
-`ruff format --check` is enforced by pre-commit — run `ruff format` on files
-you add. `mypy` config is `files = ["src/lp2graph"]`, `strict = true`.
+## Releasing
 
-CI runs ruff + ruff-format + `mypy --strict src/lp2graph` + pytest on
-Linux/macOS for Python 3.11–3.13. Keep all four green.
+Trusted publishing (`release.yml`, environment `pypi` with Joern as required
+reviewer, `v*.*.*` tags only). Bump `version` in `pyproject.toml` and `__version__`,
+push, wait for green CI, tag `vX.Y.Z` (his go), the publish job waits for his
+approval, then `gh release create`.
 
-Pre-existing lint debt in `examples/` and the untracked `ui/` is **not**
-yours — don't "fix" it in unrelated PRs; only keep `src/` and `tests/` clean.
+## Conventions
 
-## Releasing to PyPI
-
-The package is on PyPI as `lp2graph` (first release v0.3.0, 2026-07-11) via
-**trusted publishing** (OIDC — no tokens anywhere). `release.yml` publishes
-whatever `main` is at the tag, and CI does **not** gate it, so only release
-when CI on `main` is green:
-
-1. Bump `version` in `pyproject.toml`, commit, push, wait for CI.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z` — the tag must match the
-   pyproject version. `release.yml` builds sdist+wheel, then the publish job
-   **waits for Joern's approval** (environment `pypi`: required reviewer
-   joernmht, no admin bypass, `v*.*.*` tags only; since 2026-11-21). GitHub
-   notifies him; a waiting run is expected, not a failure. Tell him it waits.
-3. `gh release create vX.Y.Z --title ... --notes ...` (the workflow does not
-   create the GitHub release entry).
-4. Verify: `pip install --target /tmp/t lp2graph && PYTHONPATH=/tmp/t python3
-   -c "import lp2graph; print(lp2graph.__version__)"`.
-
-The PyPI side is a *pending publisher* config owned by Joern (project
-`lp2graph`, repo `joernmht/lp2graph`, workflow `release.yml`, environment
-`pypi`) — if publishing 403s, that config is the first thing to check.
-
-## Optional dependencies
-
-Core deps are only `pydantic` + `jsonschema`. Everything heavier is an
-**optional extra, lazily imported inside the function that needs it**, so the
-package imports without it: `networkx`, `pyomo`, `pulp`/`highspy`, `torch`/PyG/
-DGL, and (for mining) `nltk`/WordNet, `hdbscan`. In tests, gate optional-dep
-paths with `pytest.importorskip("<dep>")`. Mirror the existing
-`mypy.overrides` `ignore_missing_imports` list when adding a new optional dep.
-
-## Conventions (match the surrounding code)
-
-- `from __future__ import annotations` at the top of every module.
-- Frozen dataclasses / frozen pydantic models; explicit `__all__`.
-- Module docstrings explain *why* the module exists; public functions have
-  docstrings. No `Any` in public APIs.
-- Tests live in `tests/` with **no `__init__.py`** (don't add one).
-- Adapt-from-source files credit the origin in their docstring (see
-  `metrics/classification.py`).
-
-## The mining subpackage (`src/lp2graph/mining/`, issues #38–#43)
-
-LP-mining extensions on top of the core. Every frozen resource is versioned in
-`mining/versions.py` and **stamped into emitted records** for reproducibility.
-
-| Pkg | Issue | Purpose |
-|---|---|---|
-| `mining.ingest` | M1 #38 | Pyomo importer + versioned non-canonical LaTeX normalizer (source-span provenance); failures returned as `IngestionResult`, never dropped |
-| `mining.homologize` | M2 #39 | tokenize/lemmatize + stop-list, thesaurus(+WordNet) concept map, TF-IDF `ConceptVectorizer`, type signature `τ(s)`, `Entity`/levels V/C/M |
-| `mining.cluster` | M3 #40 | `CN` operator, Level V→C→M `induce`, `stability_report` |
-| `mining.label` | M4 #41 | rule layer + calibrated `LinearSVM`, closed loop, replayable versioned `LabelStore`, gold-set guardrails |
-| `mining.corpusmgr` | M5 #42 | provenance records, `CorpusManifest`, dedup, representative selection |
-| `mining.isomorphism` | M6 #43 | per-cluster schema-graph isomorphism rate (NetworkX) |
-
-When extending mining: keep pure-Python/deterministic, version any new frozen
-resource in `versions.py`, and add tests under `tests/mining/`. See
-`docs/mining.md`.
-
-## Literature reference
-
-The trilogy's curated literature lives at `~/LiteratureAssistant` (private repo). Use the
-**`literature` skill** for background/related work: `lit.py search <terms> --topic <code>`,
-`lit.py grep "<phrase>"` (full-text over all PDFs), `lit.py cite <bibkey>`, `lit.py pdf
-<query>` → Read tool. Especially relevant here: **`lit.py catalog <terms>`** queries the
-optimization-model catalog (published constraints/objectives/variables classified into
-canonical families) — evidence for relating the M1–M6 typed-graph taxonomy to the
-literature. Add papers via **`literature-intake`**. (A *literature* reference — NOT
-Paper 1's scientific corpus, which is unstarted.)
+`from __future__ import annotations`; frozen dataclasses; explicit `__all__`; module
+docstrings say why the module exists; adapted files credit raiLPminerStudy; text I/O
+passes `encoding="utf-8"`; no em-dashes in prose, US spelling.

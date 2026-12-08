@@ -1,8 +1,10 @@
 # Contributing to lp2graph
 
-Thank you for your interest. This project is in alpha; the foundation
-is in place and the catalog is in active expansion. Almost every kind
-of contribution moves it forward.
+lp2graph implements a fixed, published method: LP2Graph as the raiLPminer study uses
+it. Contributions that keep it usable are welcome (bug fixes, a client that fits
+another endpoint, documentation, packaging). A change to what it computes (a prompt,
+the record, a repair, a metric, a check) is a new version of the method and needs a
+reason that the study's records support.
 
 ## Setup
 
@@ -17,60 +19,27 @@ pre-commit install
 ## Day-to-day commands
 
 ```bash
-ruff check src tests           # lint
-ruff format src tests          # format
+ruff check src tests tools     # lint
+ruff format src tests tools    # format
 mypy src/lp2graph              # strict type-check
-pytest                         # full suite
-pytest --cov=lp2graph          # with coverage
+pytest                         # tests
+# the reference: replay the study's records (needs a raiLPminerStudy checkout)
+PYTHONPATH=src:../raiLPminerStudy python tools/check_against_study.py \
+    ../raiLPminerStudy/studies/paper0_2026/study.toml
 ```
 
-CI runs all four on every PR across Linux + macOS for Python 3.11,
-3.12, and 3.13. Failures block merge.
+CI runs all of them on Linux and macOS for Python 3.11 to 3.13.
 
-## What to contribute
+## Rules
 
-- **A new formulation.** See [`docs/add-a-formulation.md`](docs/add-a-formulation.md).
-  Use the `new-formulation` issue template to coordinate first.
-- **A new metric.** Add to `lp2graph.metrics`. Pure function,
-  deterministic, returns `MetricResult`. Add a test asserting the
-  expected value on at least one catalog formulation.
-- **An export adapter.** Add to `lp2graph.export`. Lazy framework
-  imports. Round-trip test required.
-- **A documentation improvement.** Especially welcome for the
-  data-model and views docs.
-- **An open question.** Look for the `open-question` label. These
-  are intentionally unresolved; a thoughtful proposal in an issue is
-  more valuable than a quick PR.
-
-## PR expectations
-
-- One logical change per PR. Atomic commits using **Conventional
-  Commits** (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`,
-  `chore:`).
-- Reference the issue: `Closes #123`.
-- Update docs when behavior changes.
-- Add a test for new behavior. Modify an existing test only when the
-  behavior under test has genuinely changed.
-- Snapshot test changes need a brief explanation in the PR body.
-
-## Coding standards
-
-- Type-safe everywhere: `mypy --strict` passes from day one. No
-  `Any` in public APIs.
-- Public functions have docstrings. Module docstrings explain the
-  module's purpose.
-- Default to writing no comments. Add one when the *why* is
-  non-obvious.
-- Prefer the smaller change. A bug fix does not need surrounding
-  refactoring.
-
-## Versioning
-
-Semantic versioning. Breaking changes require a MAJOR bump and a
-migration note in `CHANGELOG.md`. Schema changes follow the policy in
-[`docs/adr/0004-schema-versioning.md`](docs/adr/0004-schema-versioning.md).
+- The record classes carry no docstrings: pydantic would put them into the JSON
+  schema, and the schema is part of the prompt.
+- Deterministic everywhere except the parser request itself; sort before emitting.
+- One logical change per PR, with a test. Update the docs when behavior changes.
+- Semantic versioning; a change to what the method computes is at least a MINOR bump
+  with a CHANGELOG entry that says which records it changes.
 
 ## License
 
-By submitting code, you agree that your contribution is licensed under
-Apache 2.0 (matching the project license). No CLA required.
+By submitting code, you agree that your contribution is licensed under Apache 2.0
+(matching the project license). No CLA required.

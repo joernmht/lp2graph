@@ -1,33 +1,36 @@
 cff-version: 1.2.0
-title: lp2graph
+title: "lp2graph: LP2Graph as used in the raiLPminer study"
 message: "If you use this software, please cite it as below."
 type: software
 authors:
-  - name: "lp2graph contributors"
+  - family-names: Maurischat
+    given-names: Jörn
 url: "https://github.com/joernmht/lp2graph"
 repository-code: "https://github.com/joernmht/lp2graph"
 license: Apache-2.0
-version: 0.1.0
-date-released: "2026-05-03"
+version: 0.7.0
 abstract: >-
-  Typed-graph representation of LP, MIP, and MILP formulations. Provides
-  schema-validated canonical models, three view derivations (schema /
-  hybrid / ground), structural metrics, SVG rendering, and export
-  adapters to PyG, DGL, NetworkX, LaTeX, and Pyomo.
+  LP2Graph as the raiLPminer study (Paper 0) uses it: a language model fills a
+  fixed record of a generated optimization model (variables, objective
+  functions, constraints and the variables each equation contains), which forms
+  a bipartite variable-equation graph; a notation gate and seven deterministic
+  checks decide whether the answer states a usable MILP.
 keywords:
-  - optimization
-  - linear programming
-  - mixed-integer programming
-  - graph neural networks
-  - typed graphs
+  - MILP
+  - large language models
+  - optimization modeling
+  - railway rescheduling
 references:
   - type: software
-    title: raiLPminerExperimentation
+    title: raiLPminerStudy
     authors:
-      - name: "Joern Methner"
-    url: "https://github.com/joernmht/raiLPminerExperimentation"
-    license: MIT
-    notes: >-
-      Source repository for the structural metric algorithms and
-      constraint-classification keyword tables; see
-      docs/extraction-report.md for the attribution manifest.
+      - family-names: Maurischat
+        given-names: Jörn
+    url: "https://github.com/joernmht/raiLPminerStudy"
+    license: Apache-2.0
+  - type: dataset
+    title: raiLPminer results (2025 pilot)
+    authors:
+      - family-names: Maurischat
+        given-names: Jörn
+    doi: 10.5281/zenodo.19165428
