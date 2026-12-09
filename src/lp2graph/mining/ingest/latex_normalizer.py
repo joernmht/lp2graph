@@ -378,8 +378,16 @@ class DocContext:
                     shapes[name] = tuple(f for f in sm.group(1).split(",") if f)
         # Index letters the header states (``%@ letter i over=I``) are bound in
         # every row, whether or not a binder in the body names them.
+        # the markers of kept sets are not part of what the body binds
+        body = strip_kept_sets(body)
         stated = set(letters) | binder_letters(body)
         bound = stated | bound_letters(body)
+        letter_family = {**letters, **body_letter_families(body)}
+        # A primed letter (p', spelled pp) runs over the family of its stem.
+        primed = primed_letters(body, letter_family, bound, declared | families)
+        stated |= set(primed)
+        bound |= set(primed)
+        letter_family = {**primed, **letter_family}
         return cls(
             declared=frozenset(declared),
             shaped=frozenset(shaped),
@@ -390,7 +398,7 @@ class DocContext:
             shapes=shapes,
             has_header=bool(declared),
             derived=derived if derived is not None else {},
-            letter_family={**letters, **body_letter_families(body)},
+            letter_family=letter_family,
             index_letters=frozenset(stated),
             redeclare=redeclare,
         )
@@ -407,6 +415,36 @@ class DocContext:
             derived=self.derived,
             redeclare=self.redeclare,
         )
+
+
+def primed_letters(
+    body: str, letter_family: dict[str, str], bound: set[str], taken: set[str]
+) -> dict[str, str]:
+    r"""Primed spellings of index letters that ``body`` writes, with the family
+    of their stem: ``pp`` (``p'``) and ``ppp`` (``p''``) run over the family of
+    ``p``.
+
+    A prime is spelled as a trailing ``p`` (``prime_ident``: ``t' -> tp``), and
+    callers fold primes the same way before they normalize. Without this
+    reading a glued ``pp`` next to the bound letter ``p`` is split into two
+    letters (``y_{p p'}`` became ``y_{p, p, p}``) and ``ip`` (``i'``) is a
+    label. A run that is also two bound letters (``ip`` with ``i`` and ``p``
+    both bound) stays two letters; a spelling the document declares or binds
+    keeps that meaning.
+    """
+    out: dict[str, str] = {}
+    for stem, family in sorted(letter_family.items()):
+        if not re.fullmatch(r"[A-Za-z]+", stem):
+            continue
+        for k in (1, 2):
+            name = stem + "p" * k
+            if name in taken or name in bound or name in letter_family:
+                continue
+            if stem != "p" and "p" in bound:
+                continue  # ip: the bound letters i and p
+            if re.search(rf"(?<![\\A-Za-z0-9_]){name}(?![A-Za-z0-9_])", body):
+                out[name] = family
+    return out
 
 
 def binder_letters(body: str) -> set[str]:
@@ -1040,8 +1078,8 @@ def _row_structural_repl(m: re.Match[str], ctx: DocContext, *, widen: bool) -> s
     if done is None:
         return m.group(0)
     text, _widened, extras = done
-    if _row_key(text) == _row_key(body) and not extras:
-        return m.group(0)
+    if _row_key(text) == _row_key(strip_kept_sets(body)) and not extras:
+        return m.group(0)  # a marker the reader did not use is dropped at the end
     out = head + " " + text + tail
     for suffix, row in extras:
         # the rows that define an auxiliary variable follow the row that uses it
@@ -1137,6 +1175,45 @@ _SUMMAND_END_RE = re.compile(
 )
 
 
+#: Marker of a widened sum binder that keeps the printed set (``W\\keptset{W_{p}}``).
+KEPT_SET = "\\keptset"
+
+
+def strip_kept_sets(text: str) -> str:
+    """``text`` without the markers of :data:`KEPT_SET` (and their contents)."""
+    out: list[str] = []
+    i = 0
+    while True:
+        j = text.find(KEPT_SET + "{", i)
+        if j < 0:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:j])
+        k, depth = j + len(KEPT_SET), 0
+        while k < len(text):
+            if text[k] == "{":
+                depth += 1
+            elif text[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        i = k + 1
+
+
+def _names_variable(summand: str, ctx: DocContext) -> bool:
+    """Whether a summand (as :func:`_summand_after` returns it, without
+    whitespace) names a declared variable."""
+    summand = re.sub(r"\\(?:cdot|times|left|right|frac|dfrac|tfrac|sum)", " ", summand)
+    for m in re.finditer(
+        r"\\mathit\{([^{}]*)\}|(?<![\\A-Za-z0-9_])([A-Za-z][A-Za-z0-9]*)", summand
+    ):
+        name = (m.group(1) or m.group(2) or "").replace("\\_", "_")
+        if name in ctx.variables:
+            return True
+    return False
+
+
 def _summand_after(text: str, pos: int, lo: int, hi: int) -> tuple[str, str] | None:
     """``(binder, summand)`` of the ``\\sum_{...}`` whose subscript holds
     ``pos``, compared without whitespace; ``None`` when ``pos`` is not inside
@@ -1201,6 +1278,14 @@ def _restricted_set_widen_repl(m: re.Match[str], ctx: DocContext) -> str:
                 continue
             if _summand_after(m.string, o.start(), lo, hi) == mine:
                 return m.group(0)
+    such_that = mine is not None and re.search(r":|\\mid|\\vert|\|", mine[0])
+    if mine is not None and not such_that and _names_variable(mine[1], ctx):
+        # A sum over variables: widened, it would sum over variables the
+        # paper's sum leaves out. The printed set rides along in a marker; the
+        # structural reader keeps it as a 0/1 factor where it can (ADR-0018
+        # point 22), and the marker is dropped after the last rule, so a row
+        # the reader cannot narrow reads exactly as before.
+        return m.group(1) + m.group(2) + KEPT_SET + "{" + m.group(2) + m.group(3) + "}"
     return m.group(1) + m.group(2)
 
 
@@ -1905,6 +1990,7 @@ def normalize_latex(text: str, *, source: str, redeclare: bool = True) -> tuple[
         new_offsets.append(offset_map[-1])
         offset_map = new_offsets[: len(cur) + 1]
 
+    cur = strip_kept_sets(cur)  # what the structural reader did not use
     if derived:
         # Declarations of the derived parameters go to the end of the header;
         # each is one recorded rewrite anchored where the body starts.

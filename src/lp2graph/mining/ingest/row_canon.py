@@ -1321,7 +1321,37 @@ class _Reader:
         # The body is read first so the binder letters can take their family
         # from the declared shapes of the symbols they index.
         body = self.term()
-        pairs, widened = _binder_clauses(binder, upper, self, tail=False)
+        printed, binder = _kept_binder(binder)
+        factors: list[_Sym] = []
+        # a "such that" binder (f : g \in A_{f}) states its letters through a
+        # condition; it is read as before
+        narrow: list[tuple[str, tuple[str, ...]]] | None = (
+            []
+            if _NARROWING[0]
+            and upper is None
+            and _such_that(_lex(binder)) is None
+            and _holds_variable(body, self.ctx)
+            else None
+        )
+        shadowed, derived = set(self.shadowed), dict(self.ctx.derived)
+        try:
+            if narrow is None:
+                raise _Refuse("no narrowing")
+            pairs, widened = _binder_clauses(printed, upper, self, tail=False, narrow=narrow)
+            factors = _indicators(narrow, pairs, self, body)
+            binder = printed
+        except _Refuse:
+            # no factor: the binder as the normalizer widened it, read with the
+            # reader's state of before the attempt, so exactly as before
+            self.shadowed.clear()
+            self.shadowed.update(shadowed)
+            self.ctx.derived.clear()
+            self.ctx.derived.update(derived)
+            pairs, widened = _binder_clauses(binder, upper, self, tail=False)
+            factors = []
+        if factors:
+            _NARROWED[0] += 1
+            body = [replace(m, syms=(*factors, *m.syms)) for m in body]
         self.widened = self.widened or widened
         where = _sum_restrictions(binder, upper, pairs, self)
         letters = [p[0] for p in pairs]
@@ -1627,6 +1657,217 @@ def _family_name(toks: list[_Tok], text: str) -> tuple[str, int] | None:
     return None
 
 
+#: Whether restrictions are kept as 0/1 factors in the current reading, and how
+#: many were (``canonicalize_row`` reads a row again without them on refusal).
+_NARROWING: list[bool] = [True]
+_NARROWED: list[int] = [0]
+
+
+_KEPT_BASE_RE = re.compile(r"(\\mathcal\{[^{}]*\}|\\mathit\{[^{}]*\}|[A-Za-z][A-Za-z0-9]*)\s*$")
+
+
+def _kept_binder(binder: str) -> tuple[str, str]:
+    """``(printed, widened)`` spellings of a sum binder that the normalizer
+    widened with the printed set kept in a marker (``W\\keptset{W_{p}}``);
+    both are ``binder`` when it has no marker."""
+    mark = "\\keptset{"
+    if mark not in binder:
+        return binder, binder
+    printed: list[str] = []
+    widened: list[str] = []
+    i = 0
+    while True:
+        j = binder.find(mark, i)
+        if j < 0:
+            printed.append(binder[i:])
+            widened.append(binder[i:])
+            return "".join(printed), "".join(widened)
+        k, depth = j + len(mark) - 1, 0
+        while k < len(binder):
+            depth += {"{": 1, "}": -1}.get(binder[k], 0)
+            if depth == 0:
+                break
+            k += 1
+        head = binder[i:j]
+        base = _KEPT_BASE_RE.search(head)
+        widened.append(head)
+        printed.append(head[: base.start()] if base else head)
+        printed.append(binder[j + len(mark) : k])
+        i = k + 1
+
+
+def _is_factor(name: str, ctx: RowContext) -> bool:
+    """Whether ``name`` is a kept restriction (or a product with one) that
+    this reading derived."""
+    return _NARROWING[0] and name.startswith("in_") and name in ctx.derived
+
+
+def _holds_variable(monos: list[_Mono], ctx: RowContext) -> bool:
+    """Whether a term of ``monos`` references a variable (piecewise terms: no)."""
+    if any(m.pw is not None for m in monos):
+        return False
+    return any(ctx.is_var(s.name) for m in monos for s in m.syms)
+
+
+_INDICATOR_WORDS: Final = {
+    r"\cup": "cup",
+    r"\cap": "cap",
+    r"\setminus": "minus",
+    r"\backslash": "minus",
+    "/": "minus",
+    "=": "eq",
+    "<": "lt",
+    ">": "gt",
+    r"\le": "le",
+    r"\leq": "le",
+    r"\ge": "ge",
+    r"\geq": "ge",
+    r"\ne": "ne",
+    r"\neq": "ne",
+    r"\in": "in",
+    r"\notin": "notin",
+}
+
+
+def _indicators(
+    specs: list[tuple[str, tuple[str, ...]]],
+    pairs: list[tuple[str, str]],
+    rd: _Reader,
+    body: list[_Mono] | None = None,
+) -> list[_Sym]:
+    """The 0/1 factors that keep the restrictions of a sum over variables
+    (ADR-0018 point 22).
+
+    ``\\sum_{w \\in W_{p}} x_{w}`` read over the family ``W`` states a sum over
+    more variables than the paper's; ``\\sum_{w \\in W} in_W_{w,p} x_{w}``,
+    with the derived parameter ``in_W`` = 1 exactly where ``w`` is in
+    ``W_{p}``, states the same sum. The factor is indexed by the letters the
+    restriction binds and by every other bound letter it names (``p``); its
+    name is spelled from the rest of the restriction (sets, data, relations),
+    so the same restriction gets the same factor in every row. A restriction
+    whose letters have no single family, that names a symbol with the name of a
+    letter, or whose name another shape already holds, has no factor: the
+    caller then reads the sum as before (widened and recorded).
+    """
+    ctx = rd.ctx
+    fam_of = dict(pairs)
+    out: list[_Sym] = []
+    new: dict[str, tuple[tuple[str, ...], str]] = {}
+    for text, own in specs:
+        toks = _lex(text)
+        row_letters = set(rd.outer) | set(rd.usage)
+        for t in toks:
+            parts = t.val.split("_") if t.kind == "name" else []
+            if len(parts) > 1 and any(p in row_letters for p in parts):
+                # S_l (S^{l} glued) under \forall l: the set
+                # depends on a letter of the row that its name has swallowed
+                raise _Refuse("a set name carries a letter of the row")
+        if any(t.val in (r"\cup", r"\bigcup") for t in toks):
+            # the base of a union is one operand: a factor over it would drop
+            # the other operand's elements
+            raise _Refuse("a union is not kept as a factor")
+        letters = list(own)
+        words: list[str] = []
+        for t in toks:
+            if t.kind == "name":
+                if t.val in letters:
+                    continue
+                if t.val in fam_of and ctx.is_symbol(t.val):
+                    raise _Refuse("a restriction names a symbol and a letter alike")
+                if t.val in fam_of:
+                    letters.append(t.val)
+                elif (ctx.is_symbol(t.val) or t.val in ctx.indices) and (
+                    t.val in rd.outer or t.val in ctx.bound or t.val in ctx.letter_family
+                ):
+                    # s_{e} = s: the symbol (or set) s and the letter s;
+                    # which one the restriction names the reader cannot tell
+                    raise _Refuse("a restriction names a symbol that is also a letter")
+                elif ctx.is_symbol(t.val) or t.val in ctx.indices:
+                    words.append(t.val)
+                elif t.val.lower() in _CONDITION_WORDS:
+                    continue
+                elif _letter_family(t.val, rd) is not None:
+                    letters.append(t.val)  # an index of the row (p in W_{p})
+                elif t.val in ctx.bound:
+                    raise _Refuse(f"no family for the letter {t.val!r} of a restriction")
+                else:
+                    words.append(t.val)  # a label (station in A_{station})
+            elif t.kind == "num":
+                words.append(t.val.replace(".", "p"))
+            elif t.val in _INDICATOR_WORDS:
+                words.append(_INDICATOR_WORDS[t.val])
+        shape: list[str] = []
+        for letter in letters:
+            fam = fam_of.get(letter) or _letter_family(letter, rd)
+            if fam is None:
+                raise _Refuse(f"no family for the letter {letter!r} of a restriction")
+            if fam not in ctx.indices:
+                raise _Refuse(f"a restriction over the undeclared family {fam!r}")
+            shape.append(fam)
+        if any(t.val == r"\cap" for t in toks) and any(
+            t.kind == "name" and t.val in shape for t in toks
+        ):
+            # A \cap A_l: an operand was widened to the whole family before
+            # the reader saw it, so the printed intersection is not known
+            raise _Refuse("an intersection with a whole family")
+        _check_factor_scope(letters, shape, fam_of, rd, body or [])
+        name = re.sub(r"\W+", "_", "in_" + "_".join(words or ["set"])).strip("_")
+        stated = " ".join(text.split())
+        if own:
+            member = own[0] if len(own) == 1 else "(" + ", ".join(own) + ")"
+            stated = f"{member} \\in {stated}"
+        definition = "1 where " + stated + ", else 0"
+        known = new.get(name) or ctx.derived.get(name)
+        if ctx.is_symbol(name) and name not in ctx.derived and name not in new:
+            if not (name in ctx.params and ctx.shape(name) == tuple(shape)):
+                raise _Refuse(f"derived name {name!r} collides with a declared symbol")
+        elif known is not None and known[0] != tuple(shape):
+            raise _Refuse(f"derived parameter {name!r} would need two shapes")
+        else:
+            new[name] = (tuple(shape), definition)
+        out.append(_Sym(name, tuple(letters)))
+    ctx.derived.update(new)
+    return out
+
+
+def _check_factor_scope(
+    letters: list[str],
+    shape: list[str],
+    fam_of: dict[str, str],
+    rd: _Reader,
+    body: list[_Mono],
+) -> None:
+    """A factor's indices must be readable from the term (ADR-0011's rule for
+    coefficients): each is a binding of every referenced variable, or the one
+    letter in scope over its family (the sum's letters and the row's tail).
+    A summand that carries a factor already (nested restricted sums) is not
+    given a second one."""
+    ctx = rd.ctx
+    if any(s.name.startswith("in_") and s.name not in ctx.params for m in body for s in m.syms):
+        raise _Refuse("a summand with a factor already")
+    refs = [s for m in body for s in m.syms if ctx.is_var(s.name)]
+    for s in refs:
+        for fam_decl, expr in zip(ctx.shape(s.name), s.subs, strict=False):
+            if expr in fam_of and fam_of[expr] != fam_decl:
+                # the restriction's base is not the family the variable is
+                # declared over at that slot: the factor would range wrongly
+                raise _Refuse(
+                    f"the sum would run over {fam_of[expr]!r}, the slot over {fam_decl!r}"
+                )
+    # in scope: the tail's letters, the letters the row uses outside this sum
+    # (a row without a tail gets them quantified), and this sum's letters
+    scope = {
+        **{x: _letter_family(x, rd) for x in (*rd.outer, *rd.usage) if x not in fam_of},
+        **fam_of,
+    }
+    for letter, fam in zip(letters, shape, strict=True):
+        if refs and all(letter in s.subs for s in refs):
+            continue
+        same = [x for x, f in scope.items() if f == fam]
+        if same != [letter]:
+            raise _Refuse(f"the index {letter!r} of a factor is not unique in scope")
+
+
 def _homonym_letter(name: str, ctx: RowContext) -> bool:
     """An index letter that shares its name with a subscripted symbol (the
     time index ``t`` next to the times ``t_{e,a}``): written bare it is the
@@ -1914,11 +2155,21 @@ def _sum_restrictions(
 
 
 def _binder_clauses(
-    binder: str, upper: str | None, rd: _Reader, *, tail: bool
+    binder: str,
+    upper: str | None,
+    rd: _Reader,
+    *,
+    tail: bool,
+    narrow: list[tuple[str, tuple[str, ...]]] | None = None,
 ) -> tuple[list[tuple[str, str]], bool]:
     """``(letter, family)`` pairs of a ``\\sum`` binder; second value says
-    whether anything was widened. Raises :class:`_Refuse` otherwise."""
-    pairs, extras, widened = _clauses(binder, rd, tail=tail)
+    whether anything was widened. Raises :class:`_Refuse` otherwise.
+
+    With ``narrow`` (a sum over variables, ADR-0018 point 22) a restriction
+    of the summed letters is not widened: the binder runs over the base
+    families and ``narrow`` receives ``(restriction source, letters)`` for
+    each restriction, to be stated as a 0/1 factor (:func:`_indicators`)."""
+    pairs, extras, widened = _clauses(binder, rd, tail=tail, narrow=narrow)
     if upper is not None:
         widened = True  # a range i = a .. b is read as the letter's family
     if extras:
@@ -1930,7 +2181,13 @@ def _binder_clauses(
     return pairs, widened
 
 
-def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]], list[str], bool]:
+def _clauses(
+    src: str,
+    rd: _Reader,
+    *,
+    tail: bool,
+    narrow: list[tuple[str, tuple[str, ...]]] | None = None,
+) -> tuple[list[tuple[str, str]], list[str], bool]:
     """Read binder or tail clauses.
 
     Returns ``(pairs, restrictions, widened)``: the ``(letter, family)`` pairs
@@ -2049,6 +2306,21 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
             else:
                 family = None  # an enumerated set or interval: the letter's own family
                 exact = False
+            restricted = family is not None and not exact
+            if (
+                narrow is not None
+                and named is None
+                and not shared
+                and (restricted or tuple_letters)
+                and (letters or tuple_letters)
+            ):
+                # a sum over variables: the restriction stays as a factor
+                narrow.append((src[rhs[0].start : rhs[-1].end], tuple(tuple_letters or letters)))
+                for letter in tuple_letters:
+                    bind(letter, None, exact=True)
+                for letter in letters:
+                    bind(letter, family, exact=True)
+                continue
             for letter in shared:
                 own = _letter_family(letter, rd)
                 if own is not None or family is None or named is not None or tuple_letters:
@@ -2107,7 +2379,7 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
             tail
             and len(rels) == 1
             and cl[0].kind == "name"
-            and cl[0].val in ctx.params
+            and ctx.is_param(cl[0].val)
             and cl[rels[0]].val == "="
         ):
             # a where-clause p_{i} = v on a quantified letter is exact
@@ -2215,6 +2487,9 @@ def _clauses(src: str, rd: _Reader, *, tail: bool) -> tuple[list[tuple[str, str]
                 )
                 if t.val in ctx.variables or not known:
                     raise _Refuse(f"tail clause mentions {t.val!r}")
+        if narrow is not None and not tail:
+            narrow.append((src[cl[0].start : cl[-1].end], ()))
+            continue
         widened = True
     flush_pending()
     return pairs, restrictions, widened
@@ -2478,6 +2753,15 @@ def _derive(mag: Fraction, nums: list[_Sym], dens: list[_Sym], ctx: RowContext) 
                 continue
             exprs.append(e)
             shape.append(fam)
+    if any(_is_factor(s.name, ctx) for s in nums) and len(nums) > 1:
+        for s in [*nums, *dens]:
+            if _is_factor(s.name, ctx):
+                continue
+            for fam in ctx.shape(s.name):
+                if sum(1 for f in shape if f == fam) > 1:
+                    # in_L * c over (G, G): which G the value is read at
+                    # is not in the name; two rows would share one parameter
+                    raise _Refuse("a factor's product does not say which index a value reads")
     if ctx.is_symbol(name) and name not in ctx.derived:
         # A document that already declares the derived parameter (a canonical
         # document read again) uses the declaration as it stands.
@@ -2579,6 +2863,10 @@ def _coefficient(coef: _Sym, ref: _Sym, m: _Mono, ctx: RowContext, scope: dict[s
         slug = re.sub(r"[^A-Za-z0-9]", "", "_".join(coef.subs).replace("-", "m").replace("+", "p"))
         name, out_shape, out_subs = f"{coef.name}_{slug}_on_{ref.name}", rshape, ref.subs
         definition = f"{coef.name}[{', '.join(coef.subs)}] at {ref.name}[{', '.join(ref.subs)}]"
+        if not from_referent() and _is_factor(coef.name, ctx):
+            # a kept restriction that depends on a letter the variable does
+            # not carry cannot be re-indexed at the variable (ADR-0018 point 22)
+            raise _Refuse("a factor would lose an index at its referent")
         if not from_referent():
             # an index the referent does not carry: the derived parameter's
             # shape cannot hold it, which is a departure and is recorded
@@ -3201,18 +3489,26 @@ def canonicalize_row(
     objective runs, ``row_id`` names them).
     """
     snapshot = dict(ctx.derived)
-    try:
-        return _canonicalize(
-            body, ctx, objective=objective, widen=widen, sense=sense, row_id=row_id
-        )
-    except _Refuse:
-        ctx.derived.clear()
-        ctx.derived.update(snapshot)
-        return None
-    except (RecursionError, ZeroDivisionError, ValueError, IndexError):
-        ctx.derived.clear()
-        ctx.derived.update(snapshot)
-        return None
+    # First with the restrictions of sums over variables kept as 0/1 factors
+    # (ADR-0018 point 22); a row whose factor cannot be written is read again
+    # without factors, as before.
+    # Off for callers that audit or repair declarations (redeclare=False): they
+    # read the rows as printed, and a factor would change their evidence.
+    for narrowing in (True, False) if ctx.redeclare else (False,):
+        _NARROWING[0] = narrowing
+        _NARROWED[0] = 0
+        try:
+            return _canonicalize(
+                body, ctx, objective=objective, widen=widen, sense=sense, row_id=row_id
+            )
+        except (_Refuse, RecursionError, ZeroDivisionError, ValueError, IndexError):
+            ctx.derived.clear()
+            ctx.derived.update(snapshot)
+            if not _NARROWED[0]:
+                return None
+        finally:
+            _NARROWING[0] = True
+    return None
 
 
 def _canonicalize(

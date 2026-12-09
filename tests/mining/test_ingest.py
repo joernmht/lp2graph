@@ -1033,6 +1033,8 @@ def test_bare_binder_letters_and_set_algebra_inside_binder_groups():
     assert r1.lhs[0].operator_over == ("I",)
     (r2,) = [c for c in r.formulation.constraints if c.name == "r2"]
     assert r2.lhs[0].operator_over == ("I",)
+    # an intersection with the whole family is widened as before (ADR-0018 point 22)
+    assert r2.lhs[0].coefficient == 1.0
     fired = {rw.rule for rw in r.provenance.rewrites}
     assert {"bigop_lone_binder", "restricted_set_widen"} <= fired
 

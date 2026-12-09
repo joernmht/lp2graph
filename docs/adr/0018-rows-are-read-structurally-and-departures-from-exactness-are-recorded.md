@@ -319,9 +319,116 @@ ratio parameter", "bind each index over its own family").
     \le u, i \in I`) to the new rule: its `\qquad \forall` after such a tail
     turned the tail into algebra, and the row was lost.
 
+22. **A restriction that widening would turn into another statement is kept
+    as a 0/1 factor** (`rewrite-2026.12.4`). Point 3 widens a binder over a
+    restricted, scripted or combined set, a tuple or a tail condition to the
+    base families, and records it. For a sum over variables that is not an
+    approximation but another row: `v_{h} \le \sum_{g \in G_{h}} u_{g}` read
+    over all of `G` counts the gates of every hub, and a cover row read over
+    the whole family can be met by an element the paper leaves out. In rule
+    mining by competition (lab ADR-0035: an independent translator competes
+    with the rules row by row) a model wrote such rows with an indicator
+    parameter, and a reading of the disagreements found the model right.
+
+    - *Sums over variables.* The binder runs over the base families, and every
+      term of the summand gets the factor `in_<S>`, a derived parameter equal
+      to 1 exactly where the summed letters are in the printed set:
+      `\sum_{g \in G} in\_G_{g,h} \cdot u_{g}`. The factor is indexed by the
+      letters the restriction binds and by every other index letter it names
+      (`h`), and spelled from the rest of the restriction (sets, labels,
+      relations: `in_G_cap_G_open`, `in_L` for a tuple set `(g, e) \in L`), so
+      the same restriction is the same parameter in every row. A data
+      condition dropped from a binder that has no "such that" is kept the same
+      way. `restricted_set_widen` still widens such a binder, but keeps the
+      printed set in a marker (`G\keptset{G_{h}}`) that only the structural
+      reader reads; the marker is dropped after the last rule, and the
+      document context (which letters the body binds, over which family) is
+      built from the text without markers. A row the reader cannot narrow
+      therefore reads exactly as before, and its provenance is unchanged. On
+      a narrowed row `restricted_set_widen` is still recorded; the derived
+      parameter (`:: derived: 1 where ...`) says the widening was undone. A
+      "such that" binder (`f : g \in A_{f}`) is read as before.
+    - *When there is no factor.* A sum over data only (a cardinality written
+      as a sum), a range or an enumerated set, and every restriction whose
+      factor would state something else than the print. The reading of every
+      changed row of the lab corpus against its print (see below) turned the
+      first version's misreadings into these refusals:
+      - a union (`G_{h} \cup G_{0}`): the base family is one operand, so a
+        factor over it drops the elements of the other;
+      - an intersection with a whole family (`G \cap G_{h}`): an operand was
+        widened before the reader saw it, so the printed set is not known;
+      - a base family other than the one the variable's slot declares
+        (`\sum_{g \in K_{h}} u_{g}` with `u` over `G`);
+      - a set name that has swallowed a letter of the row (`S_l` under
+        `\forall l`);
+      - a factor that, re-indexed at its variable (the coefficient rule of
+        points 6 and 15), would lose a letter the set depends on;
+      - a factor multiplied with a coefficient into one derived parameter when
+        that product cannot say at which index the coefficient is read
+        (`in_L * c` over `(G, G)`): two rows would share one parameter with two
+        meanings;
+      - a letter with no single family, a name that is a symbol or a set and a
+        letter at once (`s_{e} = s`), a family the header does not declare,
+        an index the term cannot be read through, a summand that already
+        carries a factor, a factor name another shape already holds.
+      The row is then read again without factors (the reader's state of
+      before the attempt restored), widened and recorded.
+    - *Quantifiers are not narrowed.* The first version also read a
+      quantifier over a labelled subset (`\forall g \in G_{open}`) as the base
+      family with a where-clause `in_G_open_{g} = 1`. A second reading of the
+      row undid it and took the letter's family from elsewhere; no row of the
+      lab corpus kept such a clause. The path was removed: a restricted
+      quantifier is widened and recorded as before.
+    - *Off with `redeclare=False`.* A caller that audits or repairs
+      declarations reads the rows as printed. With factors in that mode the
+      lab's declaration repair read the narrowed rows as evidence and moved
+      the shapes of a few parameters (one family came out named after a
+      letter): the same lesson as point 21.
+    - *Data, not invention.* The factor's values are fixed by the printed
+      set; its declaration says which (`:: derived: 1 where g \in G_{h}, else
+      0`). A solver model needs them as data, as it needs the set.
+
+23. **A primed letter is a letter** (`rewrite-2026.12.4`). Primes are spelled
+    as a trailing `p` (`prime_ident`: `t' -> tp`; the lab folds them the same
+    way before it normalizes), so `y_{h h'}` arrives as `y_{h hp}`. A glued
+    `pp` (`p'`) was read as the two bound letters `p, p` (`y_{p,p,p}`), and a
+    lone `ip` (`i'`) as a label. `DocContext` now binds the primed spellings
+    (`pp`, `ppp`) of an index letter that the body writes over the family of
+    their stem, unless the spelling is declared or bound already. `ip` with
+    both `i` and `p` bound stays the two letters `i, p`. The lab's critic
+    sample had three rows of one paper read wrongly this way.
+
+    *Measured (lab corpus, exhaustive declarations and promotion before and
+    after, every changed row read against its print, 2026-12-09):*
+    - *Yield.* 2,917 of 6,284 candidate rows (46.4 %) before, 2,925
+      (46.5 %) after, 193 of 228 papers promoted in both. Point 23 gains 6
+      rows and loses none; point 22 gains 3 and loses 1 (the old reading had
+      made an index of a label).
+    - *Rows read.* 207 rows differ (197 read differently, 9 gained, 1 lost);
+      all were read against the print: 200 better, 3 the same (spelling), 4
+      worse. The four: two gained rows (point 23) where the print rebinds an
+      outer letter in an inner sum with an order condition on its primed
+      partner, and the reader sums over a letter the summand does not carry;
+      one row whose factor follows a declaration the lab's repair had got
+      wrong; one row whose two printed-identical sums now read over two
+      families (the family name is garbled in both readings).
+    - *First version.* Without the refusals of point 22 the change gained 15
+      rows and lost 4 (46.6 %), and the reading of its 336 changed rows found
+      34 of 295 factor rows worse and several rows changed by the marker
+      alone (an index order swapped, a quantifier family replaced, a tuple
+      binder left unsplit). Each refusal above answers one of these classes;
+      a corpus run after each step confirmed it.
+    - *Competition* (lab ADR-0035; the 13 open papers, majority of three runs
+      of a frontier model; shape = sideless typed star, index =
+      slot-order-invariant index structure): before 69 of 121 and 63 of 111,
+      after 74 of 123 and 68 of 113 with both points and the lab's
+      arity rule (lab ADR-0026, R1 arity). Point 22 alone: 73 of 121 and 64 of 111; the
+      three rows that now disagree keep a printed subset the model widened.
+      Point 23 alone: 70 of 123 and 67 of 113.
+
 ## Consequences
 
-- Rule table `rewrite-2026.12.3` (56 rules; `2026.12.2` had 55, `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
+- Rule table `rewrite-2026.12.4` (56 rules, two readings changed: points 22 and 23; `2026.12.3` had 56, `2026.12.2` had 55, `2026.11.3` had 54, `2026.11.0` had 52). On the lab corpus the rows that
   parse with their header rose from 9 % to 37 % with the lab's deterministic
   declarations (lab ADR-0026); the reader alone accounts for the first step,
   9 % to 18 %.

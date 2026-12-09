@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **A restriction of a sum over variables is kept as a 0/1 factor** (rule set
+  `rewrite-2026.12.4`, ADR-0018 point 22). `v_{h} \le \sum_{g \in G_{h}} u_{g}`
+  used to be widened to a sum over all of `G`, a sum over more variables than
+  the print's. It now reads `\sum_{g \in G} in_G_{g,h} \cdot u_{g}`, where the
+  derived parameter `in_G` is 1 exactly where `g \in G_{h}` (its declaration
+  says which set). Restricted, scripted and combined sets, tuple sets and data
+  conditions of a binder without a "such that" are kept this way. No factor is
+  written, and the row reads exactly as before, for a sum over data, a range,
+  a union, an intersection with a whole family, a base family other than the
+  variable's slot, a set name that has swallowed a letter of the row, a factor
+  that would lose a letter at its variable, and a product with a coefficient
+  that cannot say at which index the coefficient is read.
+- **A primed letter is a letter** (ADR-0018 point 23). `y_{p p'}` (spelled
+  `y_{p pp}`) was read as `y_{p,p,p}`; `pp` and `ppp` now run over the family
+  of their stem `p` where the body writes them and nothing declares or binds
+  them otherwise.
+
 - **A letter a row leaves free is bound over the family of its slots**
   (`free_letter_bound`, rule set `rewrite-2026.12.3`, ADR-0018 point 21).
   `d_{f, n, w} \le T \forall f \in F, n \in N` says nothing about `w`. Such a
