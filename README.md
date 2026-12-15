@@ -11,8 +11,8 @@ equation contains. The record is a bipartite variable-equation graph. Determinis
 checks on that graph decide whether the answer states a usable MILP, before any
 solver or expert sees it. A notation gate keeps prose away from the parser.
 
-This is the method of *raiLPminer: A study on drafting railway rescheduling MILPs
-with open-weight LLMs* (Maurischat and Bešinović, "Paper 0"). The study's harness,
+This is the method of *raiLPminer: Steering of LLM-based rail optimization mining
+machines* (Maurischat and Bešinović, "Paper 0"). The study's harness,
 run records and analysis are in
 [raiLPminerStudy](https://github.com/joernmht/raiLPminerStudy); this library is the
 graphing step on its own, so that it can be used on any answer.
