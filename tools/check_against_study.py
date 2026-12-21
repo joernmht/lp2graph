@@ -25,8 +25,24 @@ from pathlib import Path
 
 from genstudy.analyze import classify, reparsed, yield_stage
 from genstudy.config import load_study
+from genstudy.graphing import parse_reply as study_parse_reply
 
 import lp2graph
+
+
+def _same_record(rec: lp2graph.GraphRecord, reply: str) -> list[str]:
+    """The study's parser reads ``reply`` into the same record with the same repairs."""
+    repairs: list[str] = []
+    try:
+        dumped = study_parse_reply(reply, repairs).model_dump()
+    except ValueError:
+        dumped = None
+    out = []
+    if (rec.model.model_dump() if rec.model else None) != dumped:
+        out.append("record differs")
+    if list(rec.repairs) != repairs:
+        out.append(f"repairs differ: {list(rec.repairs)} / {repairs}")
+    return out
 
 
 def main(study_toml: str) -> int:
@@ -53,6 +69,8 @@ def main(study_toml: str) -> int:
                 if body != call["request"]:
                     problems.append("request differs")
                 rec = lp2graph.graph_reply(answer, call["response"]["content"])
+                if rec.gate_passed:
+                    problems += _same_record(rec, call["response"]["content"])
             else:
                 rec = lp2graph.graph_reply(answer, "")
             study_row = reparsed(row)
