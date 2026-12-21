@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `parse_reply` raised `RecursionError` on a reply nested deeper than the recursion
+  limit (a decoder looping on `[`), so `graph_reply`/`graph_answer` crashed instead of
+  recording the answer as `unparsed`. It now raises `ValueError("reply is not JSON:
+  nested too deeply")` like every other bad reply. No stored study record changes.
+- `OpenAICompatibleClient` let `IncompleteRead` and connection resets while reading the
+  body escape; every failed request is now an `EndpointError`.
+
+### Changed
+
+- CLI (ADR-0002): `check` and `parse` exit 1 when the answer is not a usable MILP (as
+  `gate` already did on a failed gate); a missing file, an unset key variable or a
+  failed endpoint is a one-line error with exit 3 (was a traceback); `--version`,
+  `--debug`, `build_parser()`.
+- `tools/check_against_study.py` also compares the parsed record and the repair log
+  with the study's parser, as its docstring always claimed.
+
 ## [0.7.0] - not released yet
 
 **lp2graph is now LP2Graph as the raiLPminer study (Paper 0) uses it.** Every

@@ -38,7 +38,8 @@ rec.acceptance_2025  # the 2025 pilot's acceptance class
 Offline, with a parser reply you already have: `graph_reply(answer, reply)`. On the
 command line: `lp2graph gate answer.txt`, `lp2graph check answer.txt reply.json`,
 `lp2graph parse answer.txt --base-url ... --model ...`, `lp2graph schema`,
-`lp2graph fingerprint`.
+`lp2graph fingerprint`. Exit codes: 0 passed or usable, 1 not, 3 nothing was checked
+(unreadable file, unset key, endpoint failure); see `lp2graph --help`.
 
 ## What it does
 

@@ -10,6 +10,7 @@ only; for pacing, retries or logging, wrap it or bring your own.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -26,7 +27,11 @@ class Completer(Protocol):
 
 
 class EndpointError(RuntimeError):
-    """The endpoint failed or answered with something that is not a completion."""
+    """The endpoint failed or answered with something that is not a completion.
+
+    :class:`OpenAICompatibleClient` raises nothing else for a failed request, so a caller
+    that records request errors (the study's ``request_error`` stage) needs one ``except``.
+    """
 
 
 class OpenAICompatibleClient:
@@ -53,7 +58,9 @@ class OpenAICompatibleClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
             raise EndpointError(f"HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            # OSError covers URLError, TimeoutError and a connection reset while the body
+            # is read; HTTPException an IncompleteRead. Every endpoint failure is one type.
             raise EndpointError(f"{type(exc).__name__}: {exc}") from exc
         try:
             return str(payload["choices"][0]["message"].get("content") or "")

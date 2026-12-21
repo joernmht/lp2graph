@@ -345,10 +345,16 @@ def _echoes_schema(raw: Any) -> bool:
     return isinstance(raw, dict) and "properties" in raw and "ContainsFormulation" not in raw
 
 
+_TOO_DEEP = "reply is not JSON: nested too deeply"
+
+
 def _decode(text: str, log: list[str]) -> tuple[Any, int, str]:
     """The first JSON object of ``text``, where it ends, and the text it was read from.
 
     Lone backslashes of raw LaTeX are escaped only when the text fails on exactly that.
+    A reply nested deeper than the interpreter's recursion limit (a decoder looping on
+    ``[`` or ``{"a":``) is not JSON either: it raises ``ValueError`` like any other bad
+    reply, so the answer is recorded as ``unparsed`` instead of crashing the run.
     """
     try:
         raw, end = json.JSONDecoder().raw_decode(text)
@@ -356,12 +362,16 @@ def _decode(text: str, log: list[str]) -> tuple[Any, int, str]:
     except json.JSONDecodeError as exc:
         if "Invalid \\escape" not in exc.msg and "Invalid \\uXXXX escape" not in exc.msg:
             raise ValueError(f"reply is not JSON: {exc.msg}") from exc
+    except RecursionError as exc:
+        raise ValueError(_TOO_DEEP) from exc
     text = _STRAY_BACKSLASH.sub(r"\\\\", text)
     log.append("escaped stray backslashes")
     try:
         raw, end = json.JSONDecoder().raw_decode(text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"reply is not JSON: {exc.msg}") from exc
+    except RecursionError as exc:
+        raise ValueError(_TOO_DEEP) from exc
     return raw, end, text
 
 
